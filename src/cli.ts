@@ -18,20 +18,23 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { UsageLedger } from './ledger.ts'
 import { answer, parseQuery, USAGE_HINT } from './query.ts'
-import { buildReport, dayOf, parsePeriod } from './report.ts'
+import { buildReport, dayOf, parsePeriod, type Prices } from './report.ts'
+import { OpenRouterPrices } from './openrouter.ts'
 
 const HELP = `Usage: dsh-token-usage ${USAGE_HINT} [--json] [--home <dsh home>] [--tz <zone>]
 
 Counts the tokens of every DSH session from its logs.
   --json         print the report as JSON
   --home <dir>   DSH home (default $DSH_HOME or ~/.dsh)
-  --tz <zone>    time zone for days (default this machine's)`
+  --tz <zone>    time zone for days (default this machine's)
+  --openrouter   estimate costs at OpenRouter list prices (fetches openrouter.ai/api/v1/models)`
 
 async function main(argv: readonly string[]): Promise<number> {
   const words: string[] = []
   let json = false
   let home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
   let timeZone: string | undefined
+  let openRouter = false
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string
     if (arg === '-h' || arg === '--help') {
@@ -39,6 +42,7 @@ async function main(argv: readonly string[]): Promise<number> {
       return 0
     }
     if (arg === '--json') json = true
+    else if (arg === '--openrouter') openRouter = true
     else if (arg === '--home' || arg === '--tz') {
       const value = argv[++i]
       if (value === undefined) {
@@ -55,6 +59,16 @@ async function main(argv: readonly string[]): Promise<number> {
     return 2
   }
   const records = await new UsageLedger({ sessionsDir: join(home, 'sessions') }).records()
+  let prices: Prices | undefined
+  let note: string | undefined
+  if (openRouter) {
+    const list = new OpenRouterPrices({ cacheFile: join(home, 'token-usage', 'openrouter-prices.json') })
+    await list.ready()
+    const found = list.pricesFor(new Map(records.map((r) => [`${r.provider}/${r.model}`, r])).values())
+    prices = found.prices
+    const keys = Object.keys(found.sources)
+    note = keys.length === 0 ? 'No model matched an OpenRouter price.' : `OpenRouter list prices: ${keys.map((key) => `${key} as ${found.sources[key]?.openRouterId ?? '?'}`).join(', ')}.`
+  }
   if (json) {
     const today = dayOf(Date.now(), timeZone)
     const period = parsePeriod(query.period ?? 'all', today)
@@ -62,7 +76,7 @@ async function main(argv: readonly string[]): Promise<number> {
       console.error(`Unknown period "${query.period ?? ''}"`)
       return 2
     }
-    const report = buildReport(records, { period, by: query.by ?? 'day', ...(timeZone === undefined ? {} : { timeZone }), ...(query.noSubagents === true ? { excludeSubagents: true } : {}) })
+    const report = buildReport(records, { period, by: query.by ?? 'day', ...(prices === undefined ? {} : { prices }), ...(timeZone === undefined ? {} : { timeZone }), ...(query.noSubagents === true ? { excludeSubagents: true } : {}) })
     console.log(JSON.stringify(report, null, 2))
     return 0
   }
@@ -70,7 +84,7 @@ async function main(argv: readonly string[]): Promise<number> {
     console.error('"here" works inside a DSH conversation; in a terminal, use --home or filter with "by workspace".')
     return 2
   }
-  console.log(answer(records, query, timeZone === undefined ? {} : { timeZone }))
+  console.log(answer(records, query, { ...(timeZone === undefined ? {} : { timeZone }), ...(prices === undefined ? {} : { prices }), ...(note === undefined ? {} : { priceNote: note }) }))
   return 0
 }
 

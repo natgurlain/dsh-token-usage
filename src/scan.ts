@@ -37,6 +37,8 @@ export interface UsageRecord {
   cwd?: string
   /** True for subagent sessions. */
   subagent: boolean
+  /** The session's latest title, when it has one. */
+  title?: string
   kind: UsageKind
   provider: string
   model: string
@@ -104,6 +106,7 @@ export function recordsFromEvents(events: Iterable<Event>): UsageRecord[] {
   let subagent = false
   let seeding = false
   let route = { provider: 'unknown', model: 'unknown' }
+  let title: string | undefined
 
   for (const event of events) {
     const type = event.type
@@ -116,6 +119,10 @@ export function recordsFromEvents(events: Iterable<Event>): UsageRecord[] {
     }
     if (type === 'session/end-seed') {
       seeding = false
+      continue
+    }
+    if (type === 'session/title') {
+      title = text((event.data as { title?: unknown } | undefined)?.title) ?? title
       continue
     }
     const data = event.data
@@ -153,6 +160,7 @@ export function recordsFromEvents(events: Iterable<Event>): UsageRecord[] {
       records.push({ key, kind: 'compaction', provider: text(data.provider) ?? route.provider, model: text(data.model) ?? route.model, ...base, ...usage })
     }
   }
+  if (title !== undefined) for (const record of records) record.title = title
   return records
 }
 
@@ -228,7 +236,7 @@ function* decompressFrames(buffer: Buffer): Generator<Buffer> {
   }
 }
 
-const WANTED = new Set(['session', 'session/end-seed', 'request/header', 'assistant/message', 'assistant/attempt', 'compaction/summary'])
+const WANTED = new Set(['session', 'session/end-seed', 'session/title', 'request/header', 'assistant/message', 'assistant/attempt', 'compaction/summary'])
 
 /** Read one session log (`session.v4.jsonl` or `.jsonl.zstd`). */
 export async function readSessionLog(file: string): Promise<UsageRecord[]> {

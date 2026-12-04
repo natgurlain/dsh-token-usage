@@ -17,13 +17,17 @@ import { dshHomePath } from '@deepseek-ai/dsh-home-paths'
 import { join } from 'node:path'
 import { UsageLedger } from './ledger.ts'
 import { answer, parseQuery, USAGE_HINT, type Query, type QueryContext } from './query.ts'
-import { GROUPS, type GroupBy, type Prices } from './report.ts'
+import { GROUPS, priceFor, type GroupBy, type Prices } from './report.ts'
 import type { UsageRecord } from './scan.ts'
+import { handleReportRequest, REPORT_API_PATH, type FetchRegistry, type LoadedUsage } from './snapshot.ts'
+import { mergePrices, OpenRouterPrices } from './openrouter.ts'
 
 export { UsageLedger } from './ledger.ts'
 export { readSessionLog, recordsFromEvents, findSessionLogs, normalizeUsage, type UsageRecord, type UsageKind } from './scan.ts'
 export { buildReport, renderReport, parsePeriod, dayOf, type Report, type Row, type Totals, type Price, type Prices, type GroupBy, type Period } from './report.ts'
 export { answer, parseQuery, type Query } from './query.ts'
+export { buildSnapshot, REPORT_API_PATH, type UsageSnapshot } from './snapshot.ts'
+export { OpenRouterPrices, matchModel, parseModels, mergePrices } from './openrouter.ts'
 
 export const name = 'token-usage'
 export const inject = ['tools']
@@ -33,9 +37,12 @@ export interface Config {
   timeZone?: string
   root?: string
   sessionsDir?: string
+  openRouter?: { enabled?: boolean; refreshHours?: number; models?: Record<string, string> }
 }
 
-export type ResolvedConfig = Required<Pick<Config, 'prices'>> & Omit<Config, 'prices'>
+export type ResolvedConfig = Required<Pick<Config, 'prices'>> & Omit<Config, 'prices' | 'openRouter'> & {
+  openRouter: Required<NonNullable<Config['openRouter']>>
+}
 
 const Price = z.object({
   input: z.number().min(0).required().description('USD per million uncached input tokens.'),
@@ -49,6 +56,11 @@ export const Config: z<Config, ResolvedConfig> = z.object({
   timeZone: z.string().description('IANA time zone for days, like Europe/Warsaw; defaults to this machine\'s.'),
   root: z.string().description('Where the usage index is kept; defaults to ~/.dsh/token-usage.'),
   sessionsDir: z.string().description('Session logs to read; defaults to ~/.dsh/sessions.'),
+  openRouter: z.object({
+    enabled: z.boolean().default(true).description('Price models without a configured price at their OpenRouter list price (fetched from openrouter.ai once a day; nothing about you is sent).'),
+    refreshHours: z.number().min(1).default(24).description('Hours before the OpenRouter price list is fetched again.'),
+    models: z.dict(z.string()).default({}).description('Manual matches: "provider/model" (or model) → OpenRouter model id, like qwen/qwen4-35b-a3b.'),
+  }).default({ enabled: true, refreshHours: 24, models: {} }),
 }) as unknown as z<Config, ResolvedConfig>
 
 type Result = { kind: 'success' | 'error'; text: string }
@@ -83,15 +95,60 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
     sessionsDir: config.sessionsDir ?? dshHomePath('sessions'),
     indexFile: join(config.root ?? dshHomePath('token-usage'), 'index.json'),
   })
-  const run = async (query: Query, agent: AgentLike | undefined): Promise<string> => {
+
+  const root = config.root ?? dshHomePath('token-usage')
+  const openRouter = config.openRouter.enabled
+    ? new OpenRouterPrices({ cacheFile: join(root, 'openrouter-prices.json'), refreshHours: config.openRouter.refreshHours, models: config.openRouter.models })
+    : undefined
+  /** Records plus the prices that apply: configured ones, then OpenRouter's for the rest. */
+  const load = async (): Promise<LoadedUsage> => {
     const records = await ledger.records()
+    if (openRouter === undefined) return { records, prices: config.prices }
+    await openRouter.ready()
+    const routes = new Map(records.map((record) => [`${record.provider}/${record.model}`, record]))
+    const unpriced = [...routes.values()].filter((record) => priceFor(config.prices, record.provider, record.model) === undefined)
+    const found = openRouter.pricesFor(unpriced)
+    const fetchedAt = openRouter.fetchedAt
+    return {
+      records,
+      prices: mergePrices(config.prices, found.prices),
+      priceSources: Object.fromEntries(Object.entries(found.sources).map(([key, source]) => [key, source.openRouterId])),
+      ...(fetchedAt === undefined ? {} : { pricesAsOf: fetchedAt }),
+    }
+  }
+  const run = async (query: Query, agent: AgentLike | undefined): Promise<string> => {
+    const { records, prices, priceSources } = await load()
     const cwd = cwdOf(agent, records)
+    const estimated = Object.keys(priceSources ?? {})
     const context: QueryContext = {
-      prices: config.prices,
+      prices,
+      ...(estimated.length === 0 ? {} : { priceNote: `Costs for ${estimated.length} model${estimated.length === 1 ? '' : 's'} without a configured price use OpenRouter list prices (${estimated.map((key) => `${key} as ${priceSources?.[key] ?? '?'}`).join(', ')}).` }),
       ...(config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
       ...(cwd === undefined ? {} : { cwd }),
     }
     return answer(records, query, context)
+  }
+
+  // The Usage page (lib/client.js) reads its data here, on dsh's authenticated `/api`
+  // channel. Hosts without a web connection (headless, TUI) simply never mount it.
+  const mountRoute = (connection: { fetch?: FetchRegistry } | undefined): (() => void) => {
+    const fetch = connection?.fetch
+    if (typeof fetch?.register !== 'function') return () => undefined
+    const dispose = fetch.register({
+      path: REPORT_API_PATH,
+      methods: ['POST'],
+      requestBody: 'buffered',
+      fetch: (request) => handleReportRequest(request, load, config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
+    })
+    return () => { dispose() }
+  }
+  const withInject = ctx as unknown as { inject?: (deps: string[], callback: (ctx: Context) => void) => unknown }
+  if (typeof withInject.inject === 'function') {
+    withInject.inject(['connection'], (inner) => {
+      inner.effect(() => mountRoute(inner.get('connection' as never) as { fetch?: FetchRegistry } | undefined), 'token-usage: /api/token-usage.report')
+    })
+  } else {
+    ctx.effect(() => mountRoute(ctx.get('connection' as never) as { fetch?: FetchRegistry } | undefined), 'token-usage: /api/token-usage.report')
   }
 
   const commands = ctx.get('commands' as never) as CommandRegistryLike | undefined

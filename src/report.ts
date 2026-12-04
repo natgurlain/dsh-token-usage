@@ -161,8 +161,11 @@ function groupKey(record: UsageRecord, by: GroupBy, timeZone: string | undefined
       return { key: `${record.provider}/${record.model}`, label: `${record.provider}/${record.model}` }
     case 'workspace':
       return record.cwd === undefined ? { key: '', label: '(no folder)' } : { key: record.cwd, label: record.cwd }
-    case 'session':
-      return { key: record.sessionId, label: `${record.sessionId.replace(/^session-/, '').slice(0, 8)}${record.subagent ? ' (subagent)' : ''} ${record.cwd === undefined ? '' : basename(record.cwd)}`.trimEnd() }
+    case 'session': {
+      const name = record.title ?? record.sessionId.replace(/^session-/, '').slice(0, 8)
+      const where = record.cwd === undefined ? '' : ` · ${basename(record.cwd)}`
+      return { key: record.sessionId, label: `${name}${record.subagent ? ' (subagent)' : ''}${where}` }
+    }
     case 'kind':
       return { key: record.kind, label: record.kind === 'message' ? 'replies' : record.kind === 'attempt' ? 'failed or retried calls' : 'compaction' }
   }

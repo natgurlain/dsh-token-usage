@@ -56,6 +56,8 @@ export interface QueryContext {
   timeZone?: string
   /** The caller's working directory, for `here`. */
   cwd?: string
+  /** A line saying where estimated prices came from. */
+  priceNote?: string
   now?: number
 }
 
@@ -79,13 +81,17 @@ export function answer(records: readonly UsageRecord[], query: Query, context: Q
     }
     const overview = `Today ${sum('today')} · 7 days ${sum('week')} · 30 days ${sum('month')} · all time ${sum('all')} tokens${where}`
     const recent = buildReport(records, { ...scope, period: parsePeriod('14', today) ?? { label: 'the last 14 days' }, by: 'day' })
-    return `${overview}\n\n${renderReport(recent, query.limit === undefined ? {} : { limit: query.limit })}`
+    return withNote(`${overview}\n\n${renderReport(recent, query.limit === undefined ? {} : { limit: query.limit })}`, recent.priced, context.priceNote)
   }
 
   const period = parsePeriod(query.period ?? (query.by === undefined || query.by === 'day' ? '30' : 'all'), today)
   if (period === undefined) return `Unknown period "${query.period ?? ''}". Usage: /usage ${USAGE_HINT}`
   const report = buildReport(records, { ...scope, period: { ...period, label: `${period.label}${where}` }, by: query.by ?? 'day' })
-  return renderReport(report, query.limit === undefined ? {} : { limit: query.limit })
+  return withNote(renderReport(report, query.limit === undefined ? {} : { limit: query.limit }), report.priced, context.priceNote)
+}
+
+function withNote(text: string, priced: boolean, note: string | undefined): string {
+  return priced && note !== undefined ? `${text}\n${note}` : text
 }
 
 export { GROUPS }

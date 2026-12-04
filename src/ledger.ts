@@ -11,7 +11,7 @@ import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { findSessionLogs, readSessionLog, type UsageRecord } from './scan.ts'
 
-const INDEX_VERSION = 1
+const INDEX_VERSION = 2
 
 interface IndexEntry {
   size: number

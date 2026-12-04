@@ -12,7 +12,7 @@ Counts every model call in every session straight from DSH's own logs: conversat
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.1%2B-success)
 
-[Quick start](#quick-start) · [Commands](#commands) · [What is counted](#what-is-counted) · [Costs](#costs) · [Configuration](#configuration)
+[Quick start](#quick-start) · [Usage page](#usage-page) · [Commands](#commands) · [What is counted](#what-is-counted) · [Costs](#costs) · [Configuration](#configuration)
 
 </div>
 
@@ -32,7 +32,7 @@ Day         Total  Input  Cache rd  Output  Calls
 2026-11-25  4.79M   304k     4.37M    118k    162  ███████
 ```
 
-<sub>Type <code>/usage</code> in any conversation, ask the agent "how many tokens did I use this week?", or run <code>npx @natgurlain/dsh-token-usage</code> in a terminal.</sub>
+<sub>Open <b>Settings → Usage</b> for the chart, type <code>/usage</code> in any conversation, ask the agent "how many tokens did I use this week?", or run <code>npx @natgurlain/dsh-token-usage</code> in a terminal.</sub>
 
 ## Why
 
@@ -40,7 +40,9 @@ Day         Total  Input  Cache rd  Output  Calls
 - **Exact, not estimated.** The numbers are the usage each provider reported, as DSH logged it. Nothing is re-tokenized.
 - **Nothing counted twice, nothing missed.** Forked and resumed sessions skip the history they copied; failed and retried calls and compaction summaries count, because they were billed.
 - **Fast after the first run.** An index remembers each log's results and re-reads only logs that changed.
-- **Read-only.** The plugin never writes to your sessions and sends nothing anywhere.
+- **A page to look at.** Settings → Usage charts tokens per day, with totals and a breakdown by model, workspace and session.
+- **What your local models would cost.** Models you run yourself are priced at OpenRouter's list price for the same model.
+- **Read-only.** The plugin never writes to your sessions. Its one outbound request is a public, anonymous fetch of OpenRouter's price list, which you can turn off.
 
 ## Quick start
 
@@ -50,7 +52,7 @@ In the DeepSeek Harness app, open **Plugins → Add plugin**, enter `@natgurlain
 dsh plugin --profile web add @natgurlain/dsh-token-usage
 ```
 
-Restart DSH and type `/usage`.
+Restart DSH, then open **Settings → Usage** or type `/usage`.
 
 No install needed for the terminal report:
 
@@ -73,6 +75,16 @@ For the desktop app's own profile, run the same `plugin` command with the CLI bu
 
 </details>
 
+## Usage page
+
+**Settings → Usage** in the DSH app shows:
+
+- Totals for today, 7, 30 or 90 days, or all time: total tokens, uncached input, cache reads, output and the estimated cost.
+- A stacked bar per day (input, cache read, output). Hover a bar for its numbers. Short periods show the days before them, dimmed.
+- Models, Workspaces and Sessions tabs, each with its share of the period.
+
+The page refreshes every minute while it is open. It reads the same index as `/usage`, through a local route of the DSH host (`POST /api/token-usage.report`).
+
 ## Commands
 
 ```text
@@ -88,7 +100,7 @@ For the desktop app's own profile, run the same `plugin` command with the CLI bu
 
 The agent gets the same report through a read-only `token_usage` tool (`period`, `group_by`, `this_workspace`, `limit`), so "which project burned the most tokens last month?" just works.
 
-The terminal command takes the same words, plus `--json` (the report as JSON), `--home <dir>` (another DSH home; default `$DSH_HOME` or `~/.dsh`) and `--tz <zone>`.
+The terminal command takes the same words, plus `--json` (the report as JSON), `--home <dir>` (another DSH home; default `$DSH_HOME` or `~/.dsh`), `--tz <zone>` and `--openrouter` (estimate costs at OpenRouter list prices).
 
 ## What is counted
 
@@ -120,7 +132,25 @@ Give prices (USD per million tokens) and every report gets a cost column. Keys a
           inkling-2-mini: { input: 0, output: 0 }
 ```
 
-Calls without a price are left out of the cost and flagged with `*`.
+### OpenRouter prices for everything else
+
+Models you run on your own GPU have no bill, but it is useful to know what they would cost. For every model without a configured price, the plugin looks up OpenRouter's public model list (`GET https://openrouter.ai/api/v1/models`, no key and nothing about you sent), and uses the list price of the same model:
+
+- `inkling-local/qwen4-35b-a3b` is priced as `qwen/qwen4-35b-a3b`.
+- `nearai/deepseek-ai/DeepSeek-V4.1-Flash-1017` is priced as `deepseek/deepseek-v4.1-flash-1017`.
+
+A model matches by its exact OpenRouter id, or else by its bare name when exactly one OpenRouter model has it. When the name differs or is ambiguous, map it yourself:
+
+```yaml
+        openRouter:
+          models:
+            my-finetune: qwen/qwen4-35b-a3b
+            local/twin: b/twin
+```
+
+These costs are marked `≈` on the page and noted under reports. They are what the same tokens would cost on OpenRouter, not a bill. Prices you configure always win; set a local model to `{ input: 0, output: 0 }` to count it as free. The list is cached for a day in `~/.dsh/token-usage/openrouter-prices.json`, and the last saved copy is used offline. Set `openRouter.enabled: false` to never fetch it. The terminal command fetches it only with `--openrouter`.
+
+Calls with no price at all are left out of the cost and flagged with `*`.
 
 ## Configuration
 
@@ -129,13 +159,15 @@ Set these in `cordis.patch.yml` or in the profile's plugin settings.
 | Key | Default | |
 |---|---|---|
 | `prices` | `{}` | USD per million tokens by `provider/model` or model: `input`, `output`, optional `cacheRead`, `cacheWrite` |
+| `openRouter.enabled` | `true` | price unpriced models at OpenRouter list prices |
+| `openRouter.refreshHours` | `24` | how long the cached price list is used |
+| `openRouter.models` | `{}` | manual matches, `provider/model` or model to an OpenRouter id |
 | `timeZone` | this machine's | IANA zone for days, like `Europe/Warsaw` |
 | `root` | `~/.dsh/token-usage` | where the index is kept (0600) |
 | `sessionsDir` | `~/.dsh/sessions` | session logs to read |
 
 ## Not yet
 
-- A usage panel in the DSH client, with a chart.
 - Claude Code and Codex transcripts next to DSH's.
 - Budgets and a warning when a day goes over one.
 

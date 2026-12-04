@@ -1,7 +1,7 @@
 {
   "name": "@natgurlain/dsh-token-usage",
   "description": "Token usage for DeepSeek Harness: counts the tokens of every session, by day, model, workspace and session, from DSH's own session logs",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "author": "Nat Gurlain",
   "license": "MIT",
   "homepage": "https://github.com/natgurlain/dsh-token-usage#readme",
@@ -31,6 +31,14 @@
     "manifestVersion": 1,
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-settings"
+      ],
+      "platform": "web"
     }
   },
   "bin": {
@@ -43,6 +51,7 @@
       "types": "./lib/types/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./client": "./lib/client.js",
     "./cordis.patch.yml": "./cordis.patch.yml",
     "./package.json": "./package.json"
   },
@@ -57,7 +66,7 @@
     "access": "public"
   },
   "scripts": {
-    "build": "tsc -b --pretty false && tsdown",
+    "build": "tsc -b --pretty false && tsdown && node -e \"require('node:fs').copyFileSync('src/client.js', 'lib/client.js')\"",
     "typecheck": "tsc -b --pretty false",
     "test": "vitest run"
   },
