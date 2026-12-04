@@ -18,6 +18,14 @@ Counts every model call in every session straight from DSH's own logs: conversat
 
 ---
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/natgurlain/dsh-token-usage/main/docs/usage-dark.png">
+    <img src="https://raw.githubusercontent.com/natgurlain/dsh-token-usage/main/docs/usage-light.png" width="720" alt="The Usage page in DSH settings: totals, a stacked bar chart of tokens per day, and a per-model table with OpenRouter-equivalent costs">
+  </picture>
+  <br><sub>Settings → Usage (sample data)</sub>
+</p>
+
 ```text
 Today 4.21M · 7 days 18.6M · 30 days 61.3M · all time 142M tokens
 
