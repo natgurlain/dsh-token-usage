@@ -1,0 +1,16 @@
+# Token usage for DeepSeek Harness.
+#
+# `dsh plugin add` registers this package's `dsh.bundle` manifest, so the
+# plugin mounts without an extra command-line option. It only reads DSH's
+# session logs; its incremental index lives under ~/.dsh/token-usage.
+# Type /usage in any conversation, or ask the agent how many tokens you used.
+#
+# Optional prices (USD per million tokens) turn token counts into costs:
+#   prices:
+#     deepseek/deepseek-chat: { input: 0.27, output: 1.1, cacheRead: 0.07 }
+
+- insert:
+    - id: token-usage
+      name: '@natgurlain/dsh-token-usage'
+      config:
+        prices: {}

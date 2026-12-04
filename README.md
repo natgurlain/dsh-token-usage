@@ -1,0 +1,165 @@
+<div align="center">
+
+<img src="icon.svg" width="96" alt="">
+
+# dsh-token-usage
+
+**Where your DeepSeek Harness tokens go, by day, model, project and session.**<br>
+Counts every model call in every session straight from DSH's own logs: conversations, subagents, retries and compaction.
+
+[![npm](https://img.shields.io/npm/v/%40natgurlain%2Fdsh-token-usage?label=npm)](https://www.npmjs.com/package/@natgurlain/dsh-token-usage)
+[![CI](https://github.com/natgurlain/dsh-token-usage/actions/workflows/ci.yml/badge.svg)](https://github.com/natgurlain/dsh-token-usage/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.1%2B-success)
+
+[Quick start](#quick-start) · [Commands](#commands) · [What is counted](#what-is-counted) · [Costs](#costs) · [Configuration](#configuration)
+
+</div>
+
+---
+
+```text
+Today 4.21M · 7 days 18.6M · 30 days 61.3M · all time 142M tokens
+
+Token usage, the last 14 days: 29.4M tokens in 812 model calls across 23 sessions.
+Input 1.92M · cache read 26.8M · cache write 0 · output 684k (reasoning 211k)
+
+Day         Total  Input  Cache rd  Output  Calls
+2026-12-04  4.21M   288k     3.83M   94.1k     97  ██████
+2026-12-03  10.9M   702k     9.94M    251k    264  ████████████████
+2026-12-01  3.48M   231k     3.17M   78.0k     88  █████
+2026-11-28  6.02M   395k     5.48M    143k    201  █████████
+2026-11-25  4.79M   304k     4.37M    118k    162  ███████
+```
+
+<sub>Type <code>/usage</code> in any conversation, ask the agent "how many tokens did I use this week?", or run <code>npx @natgurlain/dsh-token-usage</code> in a terminal.</sub>
+
+## Why
+
+- **Every session, not just this one.** DSH shows the context of the conversation in front of you; this adds up all of them, across every workspace.
+- **Exact, not estimated.** The numbers are the usage each provider reported, as DSH logged it. Nothing is re-tokenized.
+- **Nothing counted twice, nothing missed.** Forked and resumed sessions skip the history they copied; failed and retried calls and compaction summaries count, because they were billed.
+- **Fast after the first run.** An index remembers each log's results and re-reads only logs that changed.
+- **Read-only.** The plugin never writes to your sessions and sends nothing anywhere.
+
+## Quick start
+
+In the DeepSeek Harness app, open **Plugins → Add plugin**, enter `@natgurlain/dsh-token-usage` and install. For `dsh web`:
+
+```sh
+dsh plugin --profile web add @natgurlain/dsh-token-usage
+```
+
+Restart DSH and type `/usage`.
+
+No install needed for the terminal report:
+
+```sh
+npx @natgurlain/dsh-token-usage month by model
+```
+
+<details>
+<summary><b>Install from a checkout</b></summary>
+
+You need Node.js 24.9+ and pnpm.
+
+```sh
+git clone https://github.com/natgurlain/dsh-token-usage.git && cd dsh-token-usage
+pnpm install && pnpm run build
+dsh plugin --profile web add -w "@natgurlain/dsh-token-usage@link:$PWD"
+```
+
+For the desktop app's own profile, run the same `plugin` command with the CLI bundled in the app (`/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh` on macOS) and `--profile desktop`.
+
+</details>
+
+## Commands
+
+```text
+/usage                          overview, then the last 14 days by day
+/usage today | yesterday        one day
+/usage week | month             the last 7 or 30 days, by day
+/usage 90                       the last 90 days
+/usage 2026-11                  a month;  2026-11-03 a day;  2026-11-01..2026-11-15 a range
+/usage month by model           group by day, model, workspace, session or kind
+/usage week sessions here       only this conversation's workspace
+/usage all kind nosub           leave subagent sessions out
+```
+
+The agent gets the same report through a read-only `token_usage` tool (`period`, `group_by`, `this_workspace`, `limit`), so "which project burned the most tokens last month?" just works.
+
+The terminal command takes the same words, plus `--json` (the report as JSON), `--home <dir>` (another DSH home; default `$DSH_HOME` or `~/.dsh`) and `--tz <zone>`.
+
+## What is counted
+
+DSH logs every model call of a session in `~/.dsh/sessions/<workspace>/<session>/session.v4.jsonl.zstd`, with the usage the provider reported. The plugin reads:
+
+| Event | What it is |
+|---|---|
+| `assistant/message` | a completed reply step, with its provider and model |
+| `assistant/attempt` | a failed or retried call that still reported usage (attributed to the session's model at the time) |
+| `compaction/summary` | the call that summarizes a long conversation |
+
+**Total** is prompt plus output as the provider reported it: uncached input, cache reads, cache writes and output (reasoning is part of output). Cache reads usually dominate in long agent sessions and are billed far cheaper, which is why they have their own column.
+
+Days are your machine's local days (or `timeZone`). Subagent sessions are included and marked. A deleted session's tokens stay counted once the index has seen them.
+
+Not counted, because DSH does not log their usage: the small title-generation call at the start of a conversation, and anything outside DSH.
+
+## Costs
+
+Give prices (USD per million tokens) and every report gets a cost column. Keys are `provider/model` or a bare model name; cache prices default to the input price.
+
+```yaml
+- insert:
+    - id: token-usage
+      name: '@natgurlain/dsh-token-usage'
+      config:
+        prices:
+          deepseek-official/deepseek-flash: { input: 0.14, output: 0.28, cacheRead: 0.014 }
+          inkling-2-mini: { input: 0, output: 0 }
+```
+
+Calls without a price are left out of the cost and flagged with `*`.
+
+## Configuration
+
+Set these in `cordis.patch.yml` or in the profile's plugin settings.
+
+| Key | Default | |
+|---|---|---|
+| `prices` | `{}` | USD per million tokens by `provider/model` or model: `input`, `output`, optional `cacheRead`, `cacheWrite` |
+| `timeZone` | this machine's | IANA zone for days, like `Europe/Warsaw` |
+| `root` | `~/.dsh/token-usage` | where the index is kept (0600) |
+| `sessionsDir` | `~/.dsh/sessions` | session logs to read |
+
+## Not yet
+
+- A usage panel in the DSH client, with a chart.
+- Claude Code and Codex transcripts next to DSH's.
+- Budgets and a warning when a day goes over one.
+
+## Development
+
+```sh
+pnpm install
+pnpm test            # vitest, with synthetic multi-frame zstd session logs
+pnpm run typecheck
+pnpm run build
+node lib/cli.js      # the report for your own ~/.dsh
+```
+
+Releases: bump `package.json`, push a `vX.Y.Z` tag, and the release workflow tests, attests and publishes to npm through trusted publishing.
+
+## More DSH plugins
+
+| | Plugin | What it does |
+|---|---|---|
+| <img src="https://github.com/natgurlain/dsh-browser-agent/blob/main/packages/browser/bridge-browser/icon.svg?raw=true" width="36" alt=""> | [**dsh-browser-agent**](https://github.com/natgurlain/dsh-browser-agent) | An AI agent for your real browser that asks before it acts |
+| <img src="https://github.com/natgurlain/dsh-dreaming/blob/main/icon.svg?raw=true" width="36" alt=""> | [**dsh-dreaming**](https://github.com/natgurlain/dsh-dreaming) | Long-term memory, consolidated from past sessions while you're away |
+| <img src="https://github.com/natgurlain/dsh-remote/blob/main/icon.svg?raw=true" width="36" alt=""> | [**dsh-remote**](https://github.com/natgurlain/dsh-remote) | Work on a remote machine over SSH; keys and models stay local |
+| <img src="https://github.com/natgurlain/dsh-free-web-search/blob/main/icon.svg?raw=true" width="36" alt=""> | [**dsh-free-web-search**](https://github.com/natgurlain/dsh-free-web-search) | `web_search` without paying for a search API |
+
+## License
+
+[MIT](LICENSE) © 2026 Nat Gurlain

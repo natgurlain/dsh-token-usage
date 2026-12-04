@@ -1,0 +1,98 @@
+/**
+ * The usage ledger: every billed model call across all session logs, kept
+ * current incrementally. A log is read again only when its size or
+ * modification time changed; the per-log results are saved to an index file
+ * (`<root>/index.json`, 0600) so a restart does not re-read old logs.
+ *
+ * @module @natgurlain/dsh-token-usage/ledger
+ */
+
+import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
+import { findSessionLogs, readSessionLog, type UsageRecord } from './scan.ts'
+
+const INDEX_VERSION = 1
+
+interface IndexEntry {
+  size: number
+  mtimeMs: number
+  records: UsageRecord[]
+}
+
+interface IndexFile {
+  version: number
+  logs: Record<string, IndexEntry>
+}
+
+export interface LedgerOptions {
+  /** `<dsh home>/sessions`. */
+  sessionsDir: string
+  /** Where the index is kept; omit to keep it in memory only. */
+  indexFile?: string
+}
+
+export class UsageLedger {
+  private logs = new Map<string, IndexEntry>()
+  private loaded = false
+  private pending: Promise<UsageRecord[]> | undefined
+
+  constructor(private readonly options: LedgerOptions) {}
+
+  /** All records, after reading any log that changed. Concurrent calls share one refresh. */
+  records(): Promise<UsageRecord[]> {
+    this.pending ??= this.refresh().finally(() => { this.pending = undefined })
+    return this.pending
+  }
+
+  private async load(): Promise<void> {
+    if (this.loaded) return
+    this.loaded = true
+    if (this.options.indexFile === undefined) return
+    try {
+      const parsed = JSON.parse(await readFile(this.options.indexFile, 'utf8')) as IndexFile
+      if (parsed.version === INDEX_VERSION && parsed.logs !== null && typeof parsed.logs === 'object') {
+        this.logs = new Map(Object.entries(parsed.logs))
+      }
+    } catch {
+      // No index yet, or an unreadable one: rebuild it.
+    }
+  }
+
+  private async save(): Promise<void> {
+    const file = this.options.indexFile
+    if (file === undefined) return
+    await mkdir(dirname(file), { recursive: true, mode: 0o700 })
+    const temp = join(dirname(file), `.index.${process.pid}.${Date.now()}.tmp`)
+    const body: IndexFile = { version: INDEX_VERSION, logs: Object.fromEntries(this.logs) }
+    await writeFile(temp, JSON.stringify(body), { mode: 0o600 })
+    await rename(temp, file)
+  }
+
+  private async refresh(): Promise<UsageRecord[]> {
+    await this.load()
+    const files = await findSessionLogs(this.options.sessionsDir)
+    let changed = false
+    for (const file of files) {
+      const known = this.logs.get(file.path)
+      if (known !== undefined && known.size === file.size && known.mtimeMs === file.mtimeMs) continue
+      const records = await readSessionLog(file.path).catch(() => undefined)
+      if (records === undefined) continue
+      this.logs.set(file.path, { size: file.size, mtimeMs: file.mtimeMs, records })
+      changed = true
+    }
+    // A deleted session's tokens were still spent: keep its records.
+    if (changed) await this.save().catch(() => undefined)
+
+    const seen = new Set<string>()
+    const all: UsageRecord[] = []
+    for (const entry of this.logs.values()) {
+      for (const record of entry.records) {
+        if (seen.has(record.key)) continue
+        seen.add(record.key)
+        all.push(record)
+      }
+    }
+    all.sort((a, b) => a.time - b.time)
+    return all
+  }
+}
