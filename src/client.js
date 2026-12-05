@@ -76,7 +76,7 @@ window.__ModuleLoader__.load({
         failed: 'Usage could not be read. {0}',
         unavailable: 'The token-usage plugin is not running on this host. Restart DSH after installing it.',
         overview: 'Today {0} · 7 days {1} · 30 days {2} · all time {3}',
-        footnote: 'Replies, failed or retried calls and compaction, as each provider reported them. Title generation is not logged by DSH. /usage shows the same numbers in a conversation.',
+        footnote: 'Replies, failed or retried calls, compaction and dsh-dreaming\'s dreams (when it is installed), as each provider reported them. Title generation is not logged by DSH. /usage shows the same numbers in a conversation.',
       },
       zh: {
         nav: '用量',
@@ -128,7 +128,7 @@ window.__ModuleLoader__.load({
         failed: '无法读取用量。{0}',
         unavailable: '此主机上没有运行 token-usage 插件。安装后请重启 DSH。',
         overview: '今天 {0} · 7 天 {1} · 30 天 {2} · 全部 {3}',
-        footnote: '包括回复、失败或重试的调用以及压缩，数值为各服务商报告的用量。DSH 不记录标题生成的用量。在对话中输入 /usage 可查看相同数据。',
+        footnote: '包括回复、失败或重试的调用、压缩以及 dsh-dreaming 的“做梦”（如已安装），数值为各服务商报告的用量。DSH 不记录标题生成的用量。在对话中输入 /usage 可查看相同数据。',
       },
     }
 

@@ -167,7 +167,7 @@ function groupKey(record: UsageRecord, by: GroupBy, timeZone: string | undefined
       return { key: record.sessionId, label: `${name}${record.subagent ? ' (subagent)' : ''}${where}` }
     }
     case 'kind':
-      return { key: record.kind, label: record.kind === 'message' ? 'replies' : record.kind === 'attempt' ? 'failed or retried calls' : 'compaction' }
+      return { key: record.kind, label: record.kind === 'message' ? 'replies' : record.kind === 'attempt' ? 'failed or retried calls' : record.kind === 'dream' ? 'dreaming' : 'compaction' }
   }
 }
 
@@ -190,7 +190,7 @@ export function buildReport(records: readonly UsageRecord[], options: ReportOpti
     }
     add(row, record, prices)
     add(totals, record, prices)
-    sessions.add(record.sessionId)
+    if (record.kind !== 'dream') sessions.add(record.sessionId)
   }
   const sorted = [...rows.values()]
   if (options.by === 'day') sorted.sort((a, b) => b.key.localeCompare(a.key))

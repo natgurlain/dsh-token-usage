@@ -120,6 +120,8 @@ DSH logs every model call of a session in `~/.dsh/sessions/<workspace>/<session>
 | `assistant/attempt` | a failed or retried call that still reported usage (attributed to the session's model at the time) |
 | `compaction/summary` | the call that summarizes a long conversation |
 
+With [dsh-dreaming](https://github.com/natgurlain/dsh-dreaming) 0.3.3 or later installed, its background dreams count too, as kind `dreaming` and one Sessions row per workspace ("Dreaming"). They run outside any session, so they are read from `~/.dsh/dreaming/dreams/*/dream.json` instead. Without dsh-dreaming that folder does not exist and nothing is added.
+
 **Total** is prompt plus output as the provider reported it: uncached input, cache reads, cache writes and output (reasoning is part of output). Cache reads usually dominate in long agent sessions and are billed far cheaper, which is why they have their own column.
 
 Days are your machine's local days (or `timeZone`). Subagent sessions are included and marked. A deleted session's tokens stay counted once the index has seen them.
@@ -173,6 +175,7 @@ Set these in `cordis.patch.yml` or in the profile's plugin settings.
 | `timeZone` | this machine's | IANA zone for days, like `Europe/Warsaw` |
 | `root` | `~/.dsh/token-usage` | where the index is kept (0600) |
 | `sessionsDir` | `~/.dsh/sessions` | session logs to read |
+| `dreamsDir` | `~/.dsh/dreaming/dreams` | dsh-dreaming's dream records, counted when present |
 
 ## Not yet
 

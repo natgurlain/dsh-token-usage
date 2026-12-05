@@ -24,7 +24,8 @@ import { readdir, readFile, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { zstdDecompressSync } from 'node:zlib'
 
-export type UsageKind = 'message' | 'attempt' | 'compaction'
+/** `dream`: a dsh-dreaming background dream, read from its own files (see dreams.ts). */
+export type UsageKind = 'message' | 'attempt' | 'compaction' | 'dream'
 
 /** One billed model call. */
 export interface UsageRecord {

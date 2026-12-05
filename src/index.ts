@@ -37,6 +37,7 @@ export interface Config {
   timeZone?: string
   root?: string
   sessionsDir?: string
+  dreamsDir?: string
   openRouter?: { enabled?: boolean; refreshHours?: number; models?: Record<string, string> }
 }
 
@@ -56,6 +57,7 @@ export const Config: z<Config, ResolvedConfig> = z.object({
   timeZone: z.string().description('IANA time zone for days, like Europe/Warsaw; defaults to this machine\'s.'),
   root: z.string().description('Where the usage index is kept; defaults to ~/.dsh/token-usage.'),
   sessionsDir: z.string().description('Session logs to read; defaults to ~/.dsh/sessions.'),
+  dreamsDir: z.string().description('dsh-dreaming\'s dream records, counted when present; defaults to ~/.dsh/dreaming/dreams.'),
   openRouter: z.object({
     enabled: z.boolean().default(true).description('Price models without a configured price at their OpenRouter list price (fetched from openrouter.ai once a day; nothing about you is sent).'),
     refreshHours: z.number().min(1).default(24).description('Hours before the OpenRouter price list is fetched again.'),
@@ -94,6 +96,7 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
   const ledger = new UsageLedger({
     sessionsDir: config.sessionsDir ?? dshHomePath('sessions'),
     indexFile: join(config.root ?? dshHomePath('token-usage'), 'index.json'),
+    dreamsDir: config.dreamsDir ?? join(dshHomePath('dreaming'), 'dreams'),
   })
 
   const root = config.root ?? dshHomePath('token-usage')

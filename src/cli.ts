@@ -58,7 +58,7 @@ async function main(argv: readonly string[]): Promise<number> {
     console.error(`${query}\n${HELP}`)
     return 2
   }
-  const records = await new UsageLedger({ sessionsDir: join(home, 'sessions') }).records()
+  const records = await new UsageLedger({ sessionsDir: join(home, 'sessions'), dreamsDir: join(home, 'dreaming', 'dreams') }).records()
   let prices: Prices | undefined
   let note: string | undefined
   if (openRouter) {

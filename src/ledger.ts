@@ -7,6 +7,7 @@
  * @module @natgurlain/dsh-token-usage/ledger
  */
 
+import { DreamUsage } from './dreams.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { findSessionLogs, readSessionLog, type UsageRecord } from './scan.ts'
@@ -29,14 +30,19 @@ export interface LedgerOptions {
   sessionsDir: string
   /** Where the index is kept; omit to keep it in memory only. */
   indexFile?: string
+  /** dsh-dreaming's dream records, `<dsh home>/dreaming/dreams`; skipped when absent. */
+  dreamsDir?: string
 }
 
 export class UsageLedger {
   private logs = new Map<string, IndexEntry>()
   private loaded = false
   private pending: Promise<UsageRecord[]> | undefined
+  private readonly dreams: DreamUsage | undefined
 
-  constructor(private readonly options: LedgerOptions) {}
+  constructor(private readonly options: LedgerOptions) {
+    this.dreams = options.dreamsDir === undefined ? undefined : new DreamUsage(options.dreamsDir)
+  }
 
   /** All records, after reading any log that changed. Concurrent calls share one refresh. */
   records(): Promise<UsageRecord[]> {
@@ -91,6 +97,11 @@ export class UsageLedger {
         seen.add(record.key)
         all.push(record)
       }
+    }
+    for (const record of await this.dreams?.records() ?? []) {
+      if (seen.has(record.key)) continue
+      seen.add(record.key)
+      all.push(record)
     }
     all.sort((a, b) => a.time - b.time)
     return all
