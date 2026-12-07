@@ -126,6 +126,8 @@ With [dsh-dreaming](https://github.com/natgurlain/dsh-dreaming) 0.3.3 or later i
 
 Days are your machine's local days (or `timeZone`). Subagent sessions are included and marked. A deleted session's tokens stay counted once the index has seen them.
 
+Conversations you run on another machine with [dsh-remote](https://github.com/natgurlain/dsh-remote) (0.3.7 or later) count too, under `host:/folder`. dsh-remote keeps a copy of their logs on this machine, updated when a turn ends and every two minutes during a long one; what ran while this machine was disconnected is added when it reconnects.
+
 Not counted, because DSH does not log their usage: the small title-generation call at the start of a conversation, and anything outside DSH.
 
 ## Costs
@@ -176,6 +178,7 @@ Set these in `cordis.patch.yml` or in the profile's plugin settings.
 | `root` | `~/.dsh/token-usage` | where the index is kept (0600) |
 | `sessionsDir` | `~/.dsh/sessions` | session logs to read |
 | `dreamsDir` | `~/.dsh/dreaming/dreams` | dsh-dreaming's dream records, counted when present |
+| `remoteDir` | `~/.dsh/remote` | dsh-remote's folder; conversations on other machines are counted when present |
 
 ## Not yet
 

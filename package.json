@@ -1,7 +1,7 @@
 {
   "name": "@natgurlain/dsh-token-usage",
   "description": "Token usage for DeepSeek Harness: counts the tokens of every session, by day, model, workspace and session, from DSH's own session logs",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "author": "Nat Gurlain",
   "license": "MIT",
   "homepage": "https://github.com/natgurlain/dsh-token-usage#readme",

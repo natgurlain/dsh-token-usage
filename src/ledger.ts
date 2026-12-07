@@ -10,7 +10,8 @@
 import { DreamUsage } from './dreams.ts'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { findSessionLogs, readSessionLog, type UsageRecord } from './scan.ts'
+import { findRemoteLogs, readRemoteLog, remoteFolders } from './remote.ts'
+import { findSessionLogs, readSessionLog, type LogFile, type UsageRecord } from './scan.ts'
 
 const INDEX_VERSION = 2
 
@@ -32,6 +33,8 @@ export interface LedgerOptions {
   indexFile?: string
   /** dsh-dreaming's dream records, `<dsh home>/dreaming/dreams`; skipped when absent. */
   dreamsDir?: string
+  /** dsh-remote's folder, `<dsh home>/remote`, with its copies of host conversations; skipped when absent. */
+  remoteDir?: string
 }
 
 export class UsageLedger {
@@ -76,12 +79,16 @@ export class UsageLedger {
 
   private async refresh(): Promise<UsageRecord[]> {
     await this.load()
-    const files = await findSessionLogs(this.options.sessionsDir)
+    const { remoteDir } = this.options
+    const files: Array<LogFile & { read: () => Promise<UsageRecord[]> }> = [
+      ...(await findSessionLogs(this.options.sessionsDir)).map((file) => ({ ...file, read: () => readSessionLog(file.path) })),
+      ...(remoteDir === undefined ? [] : await findRemoteLogs(remoteDir)).map((file) => ({ ...file, read: () => readRemoteLog(file) })),
+    ]
     let changed = false
     for (const file of files) {
       const known = this.logs.get(file.path)
       if (known !== undefined && known.size === file.size && known.mtimeMs === file.mtimeMs) continue
-      const records = await readSessionLog(file.path).catch(() => undefined)
+      const records = await file.read().catch(() => undefined)
       if (records === undefined) continue
       this.logs.set(file.path, { size: file.size, mtimeMs: file.mtimeMs, records })
       changed = true
@@ -104,6 +111,11 @@ export class UsageLedger {
       all.push(record)
     }
     all.sort((a, b) => a.time - b.time)
-    return all
+    const folders = remoteDir === undefined ? new Map<string, string>() : await remoteFolders(remoteDir)
+    if (folders.size === 0) return all
+    return all.map((record) => {
+      const folder = record.cwd === undefined ? undefined : folders.get(record.cwd)
+      return folder === undefined ? record : { ...record, cwd: folder }
+    })
   }
 }
