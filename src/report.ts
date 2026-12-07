@@ -78,11 +78,34 @@ function add(totals: Totals, record: UsageRecord, prices: Prices): void {
   else totals.cost = (totals.cost ?? 0) + costOf(record, price)
 }
 
-/** The local calendar day of a time, as YYYY-MM-DD. */
+/** Zone offsets are whole quarter hours, so every time in one has the same local day. */
+const QUARTER_HOUR = 900_000
+const zones = new Map<string, { format: Intl.DateTimeFormat; days: Map<number, string> }>()
+
+/**
+ * The local calendar day of a time, as YYYY-MM-DD. Called for every record of
+ * every report: creating an `Intl.DateTimeFormat` each time took seconds.
+ */
 export function dayOf(time: number, timeZone?: string): string {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date(time))
-  const get = (type: string): string => parts.find((part) => part.type === type)?.value ?? '00'
-  return `${get('year')}-${get('month')}-${get('day')}`
+  if (timeZone === undefined) {
+    // Not cached: this machine's zone can change while DSH runs.
+    const date = new Date(time)
+    return `${String(date.getFullYear()).padStart(4, '0')}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+  }
+  let zone = zones.get(timeZone)
+  if (zone === undefined) {
+    zone = { format: new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }), days: new Map() }
+    zones.set(timeZone, zone)
+  }
+  const quarter = Math.floor(time / QUARTER_HOUR)
+  let day = zone.days.get(quarter)
+  if (day === undefined) {
+    const parts = zone.format.formatToParts(new Date(time))
+    const get = (type: string): string => parts.find((part) => part.type === type)?.value ?? '00'
+    day = `${get('year')}-${get('month')}-${get('day')}`
+    zone.days.set(quarter, day)
+  }
+  return day
 }
 
 /** Add days to a YYYY-MM-DD date (calendar arithmetic, no time zone involved). */

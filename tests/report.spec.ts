@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { answer, parseQuery } from '../src/query.ts'
-import { buildReport, compact, parsePeriod, renderReport } from '../src/report.ts'
+import { buildReport, compact, dayOf, parsePeriod, renderReport } from '../src/report.ts'
 import type { UsageRecord } from '../src/scan.ts'
 
 const TZ = 'UTC'
@@ -88,5 +88,33 @@ describe('rendering and queries', () => {
     expect(answer(records, { here: true }, { now })).toContain('no working directory')
     expect(answer(records, { period: 'whenever' }, { now })).toContain('Unknown period')
     expect(answer([], { period: 'today' }, { now })).toContain('Nothing recorded')
+  })
+})
+
+describe('dayOf', () => {
+  it('gives the calendar day on both sides of midnight, in any zone', () => {
+    const at = (iso: string, zone?: string) => dayOf(Date.parse(iso), zone)
+    expect(at('2026-12-06T22:59:59.999Z', 'Europe/Warsaw')).toBe('2026-12-06')
+    expect(at('2026-12-06T23:00:00Z', 'Europe/Warsaw')).toBe('2026-12-07')
+    // Summer time, and zones off by a half and a quarter hour.
+    expect(at('2026-07-01T22:00:00Z', 'Europe/Warsaw')).toBe('2026-07-02')
+    expect(at('2026-12-06T18:29:59Z', 'Asia/Kolkata')).toBe('2026-12-06')
+    expect(at('2026-12-06T18:30:00Z', 'Asia/Kolkata')).toBe('2026-12-07')
+    expect(at('2026-12-06T18:14:59Z', 'Asia/Kathmandu')).toBe('2026-12-06')
+    expect(at('2026-12-06T18:15:00Z', 'Asia/Kathmandu')).toBe('2026-12-07')
+    const here = Intl.DateTimeFormat().resolvedOptions().timeZone
+    for (let t = Date.parse('2026-01-01T00:00:00Z'); t < Date.parse('2027-01-01T00:00:00Z'); t += 3_600_000 * 5) expect(dayOf(t)).toBe(dayOf(t, here))
+  })
+
+  it('does not create a formatter per record', () => {
+    const Original = Intl.DateTimeFormat
+    let created = 0
+    vi.stubGlobal('Intl', { ...Intl, DateTimeFormat: class extends Original { constructor(...args: ConstructorParameters<typeof Original>) { super(...args); created += 1 } } })
+    try {
+      for (let i = 0; i < 1_000; i++) { dayOf(i * 60_000); dayOf(i * 60_000, 'Pacific/Auckland') }
+      expect(created).toBe(1)
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 })

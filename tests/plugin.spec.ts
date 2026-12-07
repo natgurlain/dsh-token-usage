@@ -30,7 +30,7 @@ describe('the plugin', () => {
     await writeLog(sessions, 'ws-a', 'session-a', [[header('session-a', '/a'), message(0, now, 'a1', { inputTokens: 1000, outputTokens: 200 }, { provider: 'deepseek', model: 'chat' })]])
     await writeLog(sessions, 'ws-b', 'session-b', [[header('session-b', '/b'), message(0, now, 'b1', { inputTokens: 3000, outputTokens: 0, cacheReadTokens: 6000 }, { provider: 'deepseek', model: 'reasoner' })]])
 
-    const config = (plugin.Config as unknown as (value: unknown) => plugin.ResolvedConfig)({ root: join(home, 'token-usage'), sessionsDir: sessions, prices: { 'deepseek/chat': { input: 1, output: 2 } }, openRouter: { enabled: false } })
+    const config = (plugin.Config as unknown as (value: unknown) => plugin.ResolvedConfig)({ root: join(home, 'token-usage'), sessionsDir: sessions, remoteDir: join(home, 'remote'), dreamsDir: join(home, 'dreams'), prices: { 'deepseek/chat': { input: 1, output: 2 } }, openRouter: { enabled: false } })
     expect(config.prices['deepseek/chat']).toEqual({ input: 1, output: 2 })
     const fake = fakeContext()
     plugin.apply(fake.ctx as never, config)
