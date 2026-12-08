@@ -12,6 +12,10 @@
  * - `compaction/summary`: the summary call that compacts a long conversation,
  *   `data.usage` with `data.provider` and `data.model`.
  *
+ * When dsh-backup-model let another model answer, DSH still logs the answer
+ * under the model the chat asked for. The plugin's own entry just before it
+ * (`plugin:dsh-backup-model/usage`) names the one that answered.
+ *
  * A seeded session (a fork or a resume) starts with a copy of another log
  * up to `session/end-seed`; that copy is skipped so nothing counts twice.
  * A session still being written (a trailing partial frame or line) yields
@@ -97,6 +101,8 @@ function lastStreamUsage(stream: unknown): unknown {
   return undefined
 }
 
+const BACKUP_USAGE = 'plugin:dsh-backup-model/usage'
+
 const text = (value: unknown): string | undefined => typeof value === 'string' && value !== '' ? value : undefined
 
 /** Fold one session's events (in log order) into usage records. */
@@ -108,6 +114,13 @@ export function recordsFromEvents(events: Iterable<Event>): UsageRecord[] {
   let seeding = false
   let route = { provider: 'unknown', model: 'unknown' }
   let title: string | undefined
+  /** Answers by a backup model whose own log entry is still to come. */
+  const backups: Array<{ provider: string; model: string; insteadOf: string; total: number; output: number }> = []
+  const add = (record: UsageRecord): void => {
+    const at = backups.findIndex((entry) => entry.insteadOf === `${record.provider}/${record.model}` && entry.total === record.total && entry.output === record.output)
+    const [backup] = at === -1 ? [] : backups.splice(at, 1)
+    records.push(backup === undefined ? record : { ...record, provider: backup.provider, model: backup.model })
+  }
 
   for (const event of events) {
     const type = event.type
@@ -137,6 +150,15 @@ export function recordsFromEvents(events: Iterable<Event>): UsageRecord[] {
     }
     if (seeding) continue
 
+    if (type === BACKUP_USAGE) {
+      const insteadOf = data.insteadOf as { provider?: unknown; model?: unknown } | undefined
+      const provider = text(data.provider)
+      const model = text(data.model)
+      const usage = normalizeUsage(data.usage)
+      if (provider !== undefined && model !== undefined && usage !== undefined) backups.push({ provider, model, insteadOf: `${String(insteadOf?.provider)}/${String(insteadOf?.model)}`, total: usage.total, output: usage.output })
+      continue
+    }
+
     const time = typeof event.time === 'number' ? event.time : undefined
     if (time === undefined) continue
     const seq = typeof event.seq === 'number' ? event.seq : undefined
@@ -149,16 +171,16 @@ export function recordsFromEvents(events: Iterable<Event>): UsageRecord[] {
       const provider = text(message?.source?.provider) ?? route.provider
       const model = text(message?.source?.model) ?? route.model
       route = { provider, model }
-      records.push({ key: text(message?.id) ?? `${sessionId}#${seq}`, kind: 'message', provider, model, ...base, ...usage })
+      add({ key: text(message?.id) ?? `${sessionId}#${seq}`, kind: 'message', provider, model, ...base, ...usage })
     } else if (type === 'assistant/attempt') {
       const usage = normalizeUsage(lastStreamUsage(data.stream))
       if (usage === undefined) continue
-      records.push({ key: `${sessionId}#${seq}`, kind: 'attempt', ...route, ...base, ...usage })
+      add({ key: `${sessionId}#${seq}`, kind: 'attempt', ...route, ...base, ...usage })
     } else if (type === 'compaction/summary') {
       const usage = normalizeUsage(data.usage)
       if (usage === undefined) continue
       const key = text(data.compactionId) === undefined ? `${sessionId}#${seq}` : `compaction:${data.compactionId as string}`
-      records.push({ key, kind: 'compaction', provider: text(data.provider) ?? route.provider, model: text(data.model) ?? route.model, ...base, ...usage })
+      add({ key, kind: 'compaction', provider: text(data.provider) ?? route.provider, model: text(data.model) ?? route.model, ...base, ...usage })
     }
   }
   if (title !== undefined) for (const record of records) record.title = title
@@ -237,7 +259,7 @@ function* decompressFrames(buffer: Buffer): Generator<Buffer> {
   }
 }
 
-const WANTED = new Set(['session', 'session/end-seed', 'session/title', 'request/header', 'assistant/message', 'assistant/attempt', 'compaction/summary'])
+const WANTED = new Set(['session', 'session/end-seed', 'session/title', 'request/header', 'assistant/message', 'assistant/attempt', 'compaction/summary', BACKUP_USAGE])
 
 /** Read one session log (`session.v4.jsonl` or `.jsonl.zstd`). */
 export async function readSessionLog(file: string): Promise<UsageRecord[]> {

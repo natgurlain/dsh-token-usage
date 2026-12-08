@@ -39,6 +39,17 @@ describe('recordsFromEvents', () => {
     expect(records.every((r) => r.cwd === '/w' && !r.subagent && r.sessionId === 'session-a')).toBe(true)
   })
 
+  it('counts an answer by a backup model under that model', async () => {
+    const main = { provider: 'home', model: 'own' }
+    const usage = { inputTokens: 100, outputTokens: 20 }
+    const backup = { type: 'plugin:dsh-backup-model/usage', ignorable: true, seq: 1, time: 900, data: { provider: 'cloud', model: 'flash', insteadOf: main, usage } }
+    const events = [header('session-a', '/w'), requestHeader(0, 'home', 'own'), backup, message(2, 1000, 'm1', usage, main), message(3, 2000, 'm2', usage, main)]
+    const routes = [['cloud', 'flash'], ['home', 'own']]
+    expect(recordsFromEvents(events).map((r) => [r.provider, r.model])).toEqual(routes)
+    const file = await writeLog(await tempDir(), 'w', 'session-a', [events])
+    expect((await readSessionLog(file)).map((r) => [r.provider, r.model])).toEqual(routes)
+  })
+
   it('skips the copied history of a seeded session', () => {
     const records = recordsFromEvents([
       header('session-fork', '/w', { isSeeded: true }),
