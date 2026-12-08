@@ -471,7 +471,7 @@ window.__ModuleLoader__.load({
           h(Breakdown, { snapshot, tr }),
           Object.keys(snapshot.priceSources ?? {}).length === 0 ? null : h('p', { className: 'dshTUNote' }, fill(tr('price.openRouter'),
             snapshot.pricesAsOf === undefined ? '–' : new Date(snapshot.pricesAsOf).toLocaleDateString(),
-            Object.entries(snapshot.priceSources).map(([route, id]) => `${route} → ${id}`).join(', '))),
+            Object.entries(snapshot.priceSources).map(([route, id]) => `${snapshot.models.find((row) => row.key === route)?.label ?? route} → ${id}`).join(', '))),
           h('p', { className: 'dshTUNote' }, tr('footnote')),
         )
       }

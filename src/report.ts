@@ -158,6 +158,8 @@ export interface ReportOptions {
   by: GroupBy
   prices?: Prices
   timeZone?: string
+  /** `provider/model` → the name to show for it. */
+  names?: Readonly<Record<string, string>>
   /** Only sessions in this working directory. */
   cwd?: string
   /** Leave out subagent sessions. */
@@ -174,14 +176,16 @@ export interface Report {
   sessions: number
 }
 
-function groupKey(record: UsageRecord, by: GroupBy, timeZone: string | undefined): { key: string; label: string } {
+function groupKey(record: UsageRecord, by: GroupBy, timeZone: string | undefined, names: ReportOptions['names']): { key: string; label: string } {
   switch (by) {
     case 'day': {
       const day = dayOf(record.time, timeZone)
       return { key: day, label: day }
     }
-    case 'model':
-      return { key: `${record.provider}/${record.model}`, label: `${record.provider}/${record.model}` }
+    case 'model': {
+      const key = `${record.provider}/${record.model}`
+      return { key, label: names?.[key] ?? key }
+    }
     case 'workspace':
       return record.cwd === undefined ? { key: '', label: '(no folder)' } : { key: record.cwd, label: record.cwd }
     case 'session': {
@@ -205,7 +209,7 @@ export function buildReport(records: readonly UsageRecord[], options: ReportOpti
     const day = dayOf(record.time, options.timeZone)
     if (options.period.from !== undefined && day < options.period.from) continue
     if (options.period.to !== undefined && day >= options.period.to) continue
-    const { key, label } = groupKey(record, options.by, options.timeZone)
+    const { key, label } = groupKey(record, options.by, options.timeZone, options.names)
     let row = rows.get(key)
     if (row === undefined) {
       row = { key, label, ...emptyTotals() }

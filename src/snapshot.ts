@@ -10,6 +10,7 @@
  */
 
 import { buildReport, dayOf, emptyTotals, parsePeriod, shiftDay, type Period, type Prices, type Row, type Totals } from './report.ts'
+import type { ModelNames } from './names.ts'
 import type { UsageRecord } from './scan.ts'
 
 export const REPORT_API_PATH = '/api/token-usage.report'
@@ -48,12 +49,15 @@ export interface LoadedUsage {
   /** Changed logs are still being read, so the records are not all current. */
   updating?: boolean
   prices: Prices
+  /** `provider/model` → its readable name. */
+  names?: ModelNames
   priceSources?: Record<string, string>
   pricesAsOf?: number
 }
 
 export interface SnapshotOptions {
   prices?: Prices
+  names?: ModelNames
   timeZone?: string
   now?: number
   /** Most rows per breakdown table. */
@@ -73,6 +77,7 @@ export function buildSnapshot(records: readonly UsageRecord[], periodWord: strin
   const base = {
     ...(options.prices === undefined ? {} : { prices: options.prices }),
     ...(options.timeZone === undefined ? {} : { timeZone: options.timeZone }),
+    ...(options.names === undefined ? {} : { names: options.names }),
   }
   const limit = options.limit ?? 50
   const report = (by: 'day' | 'model' | 'workspace' | 'session') => buildReport(records, { ...base, period, by })
@@ -143,7 +148,7 @@ export async function handleReportRequest(request: Request, load: () => Promise<
   const word = typeof body?.period === 'string' && body.period.length <= 40 ? body.period : 'month'
   try {
     const usage = await load()
-    const snapshot = buildSnapshot(usage.records, word, { ...options, prices: usage.prices })
+    const snapshot = buildSnapshot(usage.records, word, { ...options, prices: usage.prices, ...(usage.names === undefined ? {} : { names: usage.names }) })
     if (snapshot === undefined) return json({ ok: false, error: 'bad-period' }, 400)
     if (usage.updating === true) snapshot.updating = true
     const used = new Set(snapshot.models.map((row) => row.key))

@@ -20,6 +20,7 @@ import { answer, parseQuery, USAGE_HINT, type Query, type QueryContext } from '.
 import { GROUPS, priceFor, type GroupBy, type Prices } from './report.ts'
 import type { UsageRecord } from './scan.ts'
 import { handleReportRequest, REPORT_API_PATH, type FetchRegistry, type LoadedUsage } from './snapshot.ts'
+import { modelNames, type LlmNames } from './names.ts'
 import { mergePrices, OpenRouterPrices } from './openrouter.ts'
 
 export { UsageLedger } from './ledger.ts'
@@ -112,27 +113,30 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
   /** Records plus the prices that apply: configured ones, then OpenRouter's for the rest. */
   const load = async (waitMs?: number): Promise<LoadedUsage> => {
     const { records, updating } = waitMs === undefined ? { records: await ledger.records(), updating: false } : await ledger.recordsWithin(waitMs)
-    if (openRouter === undefined) return { records, updating, prices: config.prices }
-    await openRouter.ready(waitMs !== undefined)
     const routes = new Map(records.map((record) => [`${record.provider}/${record.model}`, record]))
+    const names = await modelNames(ctx.get('llm' as never) as LlmNames | undefined, routes.values())
+    if (openRouter === undefined) return { records, updating, names, prices: config.prices }
+    await openRouter.ready(waitMs !== undefined)
     const unpriced = [...routes.values()].filter((record) => priceFor(config.prices, record.provider, record.model) === undefined)
     const found = openRouter.pricesFor(unpriced)
     const fetchedAt = openRouter.fetchedAt
     return {
       records,
       updating,
+      names,
       prices: mergePrices(config.prices, found.prices),
       priceSources: Object.fromEntries(Object.entries(found.sources).map(([key, source]) => [key, source.openRouterId])),
       ...(fetchedAt === undefined ? {} : { pricesAsOf: fetchedAt }),
     }
   }
   const run = async (query: Query, agent: AgentLike | undefined): Promise<string> => {
-    const { records, prices, priceSources } = await load()
+    const { records, prices, priceSources, names } = await load()
     const cwd = cwdOf(agent, records)
     const estimated = Object.keys(priceSources ?? {})
     const context: QueryContext = {
       prices,
-      ...(estimated.length === 0 ? {} : { priceNote: `Costs for ${estimated.length} model${estimated.length === 1 ? '' : 's'} without a configured price use OpenRouter list prices (${estimated.map((key) => `${key} as ${priceSources?.[key] ?? '?'}`).join(', ')}).` }),
+      ...(names === undefined ? {} : { names }),
+      ...(estimated.length === 0 ? {} : { priceNote: `Costs for ${estimated.length} model${estimated.length === 1 ? '' : 's'} without a configured price use OpenRouter list prices (${estimated.map((key) => `${names?.[key] ?? key} as ${priceSources?.[key] ?? '?'}`).join(', ')}).` }),
       ...(config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
       ...(cwd === undefined ? {} : { cwd }),
     }

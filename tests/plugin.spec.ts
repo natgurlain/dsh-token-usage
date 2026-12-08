@@ -5,12 +5,13 @@ import { header, message, tempDir, writeLog } from './support.ts'
 
 type Handler = (invocation: { rawInput: string; agent?: unknown }) => Promise<{ kind: string; text: string }>
 
-function fakeContext() {
+function fakeContext(extra: Record<string, unknown> = {}) {
   const tools = new Map<string, { execute: (args: unknown, exec: object) => Promise<{ text: string }> }>()
   const disposers: Array<() => void> = []
   let command: { name: string; handler: Handler } | undefined
   const routes = new Map<string, (request: Request) => Promise<Response>>()
   const services: Record<string, unknown> = {
+    ...extra,
     commands: { register: (definition: { name: string; handler: Handler }) => { command = definition; return () => { command = undefined } } },
     connection: { fetch: { register: (route: { path: string; fetch: (request: Request) => Promise<Response> }) => { routes.set(route.path, route.fetch); return () => routes.delete(route.path) } } },
   }
@@ -64,5 +65,36 @@ describe('the plugin', () => {
     expect(fake.command()).toBeUndefined()
     expect(fake.tools.size).toBe(0)
     expect(fake.routes.size).toBe(0)
+  })
+
+  it('shows the names from DSH settings, and the ids of a model it no longer knows', async () => {
+    const home = await tempDir()
+    const sessions = join(home, 'sessions')
+    const now = Date.now()
+    await writeLog(sessions, 'ws', 'session', [[
+      header('session', '/a'),
+      message(0, now, 'a1', { inputTokens: 3000, outputTokens: 0 }, { provider: 'my-server', model: 'qwen4-35b' }),
+      message(1, now, 'a2', { inputTokens: 2000, outputTokens: 0 }, { provider: 'my-server', model: 'broken' }),
+      message(2, now, 'a3', { inputTokens: 1000, outputTokens: 0 }, { provider: 'gone', model: 'old' }),
+    ]])
+    const config = (plugin.Config as unknown as (value: unknown) => plugin.ResolvedConfig)({ root: join(home, 'token-usage'), sessionsDir: sessions, remoteDir: join(home, 'remote'), dreamsDir: join(home, 'dreams'), openRouter: { enabled: false } })
+    const fake = fakeContext({ llm: {
+      listProviders: () => [{ id: 'my-server', name: 'My server' }],
+      resolveModelInfo: async (_provider: string, model: string) => {
+        if (model === 'broken') throw new Error('no such model')
+        return { name: 'Qwen4 35B' }
+      },
+    } })
+    plugin.apply(fake.ctx as never, config)
+    const response = await fake.routes.get('/api/token-usage.report')!(new Request('http://h/api/token-usage.report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"period":"today"}' }))
+    const snapshot = await response.json() as { models: Array<{ key: string; label: string }> }
+    expect(snapshot.models.map((row) => [row.key, row.label])).toEqual([
+      ['my-server/qwen4-35b', 'Qwen4 35B · My server'],
+      ['my-server/broken', 'broken · My server'],
+      ['gone/old', 'gone/old'],
+    ])
+    const text = (await fake.command()!.handler({ rawInput: 'today by model' })).text
+    expect(text).toContain('Qwen4 35B · My server')
+    for (const dispose of fake.disposers) dispose()
   })
 })

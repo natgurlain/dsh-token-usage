@@ -58,6 +58,8 @@ export interface QueryContext {
   cwd?: string
   /** A line saying where estimated prices came from. */
   priceNote?: string
+  /** `provider/model` → its readable name. */
+  names?: Readonly<Record<string, string>>
   now?: number
 }
 
@@ -68,6 +70,7 @@ export function answer(records: readonly UsageRecord[], query: Query, context: Q
   const scope = {
     ...(context.prices === undefined ? {} : { prices: context.prices }),
     ...(context.timeZone === undefined ? {} : { timeZone: context.timeZone }),
+    ...(context.names === undefined ? {} : { names: context.names }),
     ...(query.here === true && context.cwd !== undefined ? { cwd: context.cwd } : {}),
     ...(query.noSubagents === true ? { excludeSubagents: true } : {}),
   }
