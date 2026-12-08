@@ -34,6 +34,8 @@ export interface UsageSnapshot {
   sessionRows: Row[]
   /** When the logs were last read (epoch ms). */
   generatedAt: number
+  /** Changed logs are still being read: ask again shortly. */
+  updating?: true
   /** `provider/model` → the OpenRouter model whose list price was used. */
   priceSources: Record<string, string>
   /** When the OpenRouter list was fetched, when it was used. */
@@ -43,6 +45,8 @@ export interface UsageSnapshot {
 /** What a report is built from. */
 export interface LoadedUsage {
   records: readonly UsageRecord[]
+  /** Changed logs are still being read, so the records are not all current. */
+  updating?: boolean
   prices: Prices
   priceSources?: Record<string, string>
   pricesAsOf?: number
@@ -141,6 +145,7 @@ export async function handleReportRequest(request: Request, load: () => Promise<
     const usage = await load()
     const snapshot = buildSnapshot(usage.records, word, { ...options, prices: usage.prices })
     if (snapshot === undefined) return json({ ok: false, error: 'bad-period' }, 400)
+    if (usage.updating === true) snapshot.updating = true
     const used = new Set(snapshot.models.map((row) => row.key))
     snapshot.priceSources = Object.fromEntries(Object.entries(usage.priceSources ?? {}).filter(([key]) => used.has(key)))
     if (usage.pricesAsOf !== undefined && Object.keys(snapshot.priceSources).length > 0) snapshot.pricesAsOf = usage.pricesAsOf

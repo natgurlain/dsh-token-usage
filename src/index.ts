@@ -94,6 +94,9 @@ function cwdOf(agent: AgentLike | undefined, records: readonly UsageRecord[]): s
   return records.findLast((record) => record.sessionId === id)?.cwd
 }
 
+/** How long the Usage page waits for changed logs before it shows what is known. */
+const PAGE_WAIT_MS = 400
+
 export function apply(ctx: Context, config: ResolvedConfig): void {
   const ledger = new UsageLedger({
     sessionsDir: config.sessionsDir ?? dshHomePath('sessions'),
@@ -107,16 +110,17 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
     ? new OpenRouterPrices({ cacheFile: join(root, 'openrouter-prices.json'), refreshHours: config.openRouter.refreshHours, models: config.openRouter.models })
     : undefined
   /** Records plus the prices that apply: configured ones, then OpenRouter's for the rest. */
-  const load = async (): Promise<LoadedUsage> => {
-    const records = await ledger.records()
-    if (openRouter === undefined) return { records, prices: config.prices }
-    await openRouter.ready()
+  const load = async (waitMs?: number): Promise<LoadedUsage> => {
+    const { records, updating } = waitMs === undefined ? { records: await ledger.records(), updating: false } : await ledger.recordsWithin(waitMs)
+    if (openRouter === undefined) return { records, updating, prices: config.prices }
+    await openRouter.ready(waitMs !== undefined)
     const routes = new Map(records.map((record) => [`${record.provider}/${record.model}`, record]))
     const unpriced = [...routes.values()].filter((record) => priceFor(config.prices, record.provider, record.model) === undefined)
     const found = openRouter.pricesFor(unpriced)
     const fetchedAt = openRouter.fetchedAt
     return {
       records,
+      updating,
       prices: mergePrices(config.prices, found.prices),
       priceSources: Object.fromEntries(Object.entries(found.sources).map(([key, source]) => [key, source.openRouterId])),
       ...(fetchedAt === undefined ? {} : { pricesAsOf: fetchedAt }),
@@ -144,7 +148,7 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
       path: REPORT_API_PATH,
       methods: ['POST'],
       requestBody: 'buffered',
-      fetch: (request) => handleReportRequest(request, load, config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
+      fetch: (request) => handleReportRequest(request, () => load(PAGE_WAIT_MS), config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
     })
     return () => { dispose() }
   }

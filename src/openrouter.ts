@@ -126,9 +126,14 @@ export class OpenRouterPrices {
     }
   }
 
-  /** Make sure a list is loaded (fetching it when stale); concurrent calls share one fetch. */
-  async ready(): Promise<void> {
+  /**
+   * Make sure a list is loaded; concurrent calls share one fetch. With `useSaved`
+   * a saved list is used at once, however old, and a newer one fetched meanwhile.
+   */
+  async ready(useSaved = false): Promise<void> {
+    if (useSaved) this.cache ??= await this.read()
     this.loading ??= this.refresh().finally(() => { this.loading = undefined })
+    if (useSaved && this.cache !== undefined) return
     await this.loading
   }
 

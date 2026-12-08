@@ -1,13 +1,15 @@
 /**
  * The usage ledger: every billed model call across all session logs, kept
  * current incrementally. A log is read again only when its size or
- * modification time changed; the per-log results are saved to an index file
+ * modification time changed, and a rewritten copy of a host conversation only
+ * when its content changed too; the per-log results are saved to an index file
  * (`<root>/index.json`, 0600) so a restart does not re-read old logs.
  *
  * @module @natgurlain/dsh-token-usage/ledger
  */
 
 import { DreamUsage } from './dreams.ts'
+import { createHash } from 'node:crypto'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { findRemoteLogs, readRemoteLog, remoteFolders } from './remote.ts'
@@ -18,6 +20,8 @@ const INDEX_VERSION = 2
 interface IndexEntry {
   size: number
   mtimeMs: number
+  /** SHA-256 of a host conversation's copy, which dsh-remote may rewrite unchanged. */
+  hash?: string
   records: UsageRecord[]
 }
 
@@ -39,8 +43,9 @@ export interface LedgerOptions {
 
 export class UsageLedger {
   private logs = new Map<string, IndexEntry>()
-  private loaded = false
-  private pending: Promise<UsageRecord[]> | undefined
+  private loaded: Promise<void> | undefined
+  private pending: Promise<void> | undefined
+  private reading: Promise<UsageRecord[]> | undefined
   private readonly dreams: DreamUsage | undefined
 
   constructor(private readonly options: LedgerOptions) {
@@ -49,13 +54,34 @@ export class UsageLedger {
 
   /** All records, after reading any log that changed. Concurrent calls share one refresh. */
   records(): Promise<UsageRecord[]> {
+    this.reading ??= this.update().then(() => this.collect()).finally(() => { this.reading = undefined })
+    return this.reading
+  }
+
+  /**
+   * The records known after at most `waitMs`, with `updating` set while changed
+   * logs are still being read. Waits for all of them when nothing is known yet.
+   */
+  async recordsWithin(waitMs: number): Promise<{ records: UsageRecord[]; updating: boolean }> {
+    await this.load()
+    if (this.logs.size === 0) return { records: await this.records(), updating: false }
+    let timer: NodeJS.Timeout | undefined
+    const late = new Promise<boolean>((resolve) => { timer = setTimeout(() => { resolve(true) }, waitMs) })
+    const updating = await Promise.race([this.update().then(() => false), late]).finally(() => { clearTimeout(timer) })
+    return { records: await this.collect(), updating }
+  }
+
+  private update(): Promise<void> {
     this.pending ??= this.refresh().finally(() => { this.pending = undefined })
     return this.pending
   }
 
-  private async load(): Promise<void> {
-    if (this.loaded) return
-    this.loaded = true
+  private load(): Promise<void> {
+    this.loaded ??= this.readIndex()
+    return this.loaded
+  }
+
+  private async readIndex(): Promise<void> {
     if (this.options.indexFile === undefined) return
     try {
       const parsed = JSON.parse(await readFile(this.options.indexFile, 'utf8')) as IndexFile
@@ -77,25 +103,30 @@ export class UsageLedger {
     await rename(temp, file)
   }
 
-  private async refresh(): Promise<UsageRecord[]> {
+  private async refresh(): Promise<void> {
     await this.load()
     const { remoteDir } = this.options
-    const files: Array<LogFile & { read: () => Promise<UsageRecord[]> }> = [
+    const files: Array<LogFile & { copy?: true; read: () => Promise<UsageRecord[]> }> = [
       ...(await findSessionLogs(this.options.sessionsDir)).map((file) => ({ ...file, read: () => readSessionLog(file.path) })),
-      ...(remoteDir === undefined ? [] : await findRemoteLogs(remoteDir)).map((file) => ({ ...file, read: () => readRemoteLog(file) })),
+      ...(remoteDir === undefined ? [] : await findRemoteLogs(remoteDir)).map((file) => ({ ...file, copy: true as const, read: () => readRemoteLog(file) })),
     ]
     let changed = false
     for (const file of files) {
       const known = this.logs.get(file.path)
       if (known !== undefined && known.size === file.size && known.mtimeMs === file.mtimeMs) continue
-      const records = await file.read().catch(() => undefined)
+      const hash = file.copy === true ? await readFile(file.path).then((body) => createHash('sha256').update(body).digest('hex'), () => undefined) : undefined
+      const same = hash !== undefined && known?.hash === hash
+      const records = same ? known.records : await file.read().catch(() => undefined)
       if (records === undefined) continue
-      this.logs.set(file.path, { size: file.size, mtimeMs: file.mtimeMs, records })
+      this.logs.set(file.path, { size: file.size, mtimeMs: file.mtimeMs, ...(hash === undefined ? {} : { hash }), records })
       changed = true
     }
     // A deleted session's tokens were still spent: keep its records.
     if (changed) await this.save().catch(() => undefined)
+  }
 
+  private async collect(): Promise<UsageRecord[]> {
+    const { remoteDir } = this.options
     const seen = new Set<string>()
     const all: UsageRecord[] = []
     for (const entry of this.logs.values()) {

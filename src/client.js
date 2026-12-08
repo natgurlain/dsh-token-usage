@@ -23,6 +23,8 @@ window.__ModuleLoader__.load({
     const SECTION_ID = 'token-usage'
     const STYLE_ID = '@natgurlain/dsh-token-usage/UsageSection'
     const REFRESH_MS = 60_000
+    /** While the host is still reading changed logs. */
+    const UPDATING_MS = 1_500
     const inject = ['slots', 'locale']
 
     const dictionaries = {
@@ -428,12 +430,19 @@ window.__ModuleLoader__.load({
       }, [period, load])
 
       const { snapshot, error, unavailable, busy } = state
+
+      useEffect(() => {
+        if (busy || snapshot?.updating !== true) return undefined
+        const timer = setTimeout(() => { void load(period) }, UPDATING_MS)
+        return () => { clearTimeout(timer) }
+      }, [busy, snapshot, period, load])
+
       const header = h('div', { className: 'dshTUHead' },
         h('div', null,
           h('h2', { className: 'dshTUTitle' }, tr('title')),
           h('p', { className: 'dshTUSub' }, snapshot === null
             ? tr('subtitle')
-            : `${tr('subtitle')} · ${fill(tr('updated'), new Date(snapshot.generatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))}`)),
+            : snapshot.updating === true ? `${tr('subtitle')} · ${tr('loading')}` : `${tr('subtitle')} · ${fill(tr('updated'), new Date(snapshot.generatedAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))}`)),
         h('div', { className: 'dshTUControls' },
           h('div', { className: 'dshTUChips', role: 'group' }, PERIODS.map((p) => h('button', {
             key: p.id, type: 'button', className: 'dshTUChip', 'aria-pressed': p.id === period ? 'true' : 'false', onClick: () => { setPeriod(p.id) },

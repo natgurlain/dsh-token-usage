@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, utimes, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { describe, expect, it } from 'vitest'
@@ -45,5 +45,36 @@ describe('conversations on other machines', () => {
     await rm(file)
     expect((await new UsageLedger(options).records()).map((r) => r.key)).toContain('r3')
     expect(await readFile(options.indexFile, 'utf8')).toContain('box:/home/me/proj')
+  })
+
+  it('does not parse a copy again that was rewritten unchanged', async () => {
+    const home = await tempDir()
+    const remoteDir = join(home, 'remote')
+    const file = await copy(remoteDir, 'box', 'far', [message(0, 3, 'r1', { inputTokens: 100, outputTokens: 5 })])
+    const options = { sessionsDir: join(home, 'sessions'), remoteDir, indexFile: join(home, 'index.json') }
+    await new UsageLedger(options).records()
+    // Mark the indexed record, so that parsing the copy again would show.
+    await writeFile(options.indexFile, (await readFile(options.indexFile, 'utf8')).replace('"total":105', '"total":999'))
+    await utimes(file, new Date(5000), new Date(5000))
+    expect((await new UsageLedger(options).records())[0]?.total).toBe(999)
+    // The new time is indexed; a real change is read.
+    expect(await readFile(options.indexFile, 'utf8')).toContain('"mtimeMs":5000')
+    await copy(remoteDir, 'box', 'far', [message(0, 3, 'r1', { inputTokens: 200, outputTokens: 5 })])
+    expect((await new UsageLedger(options).records())[0]?.total).toBe(205)
+  })
+
+  it('gives the page what is known while changed logs are still being read', async () => {
+    const home = await tempDir()
+    const remoteDir = join(home, 'remote')
+    await copy(remoteDir, 'box', 'far', [message(0, 3, 'r1', { inputTokens: 100, outputTokens: 5 })])
+    const options = { sessionsDir: join(home, 'sessions'), remoteDir, indexFile: join(home, 'index.json') }
+    // Nothing known yet: waits for the logs, however short the limit.
+    expect(await new UsageLedger(options).recordsWithin(0)).toMatchObject({ updating: false, records: [{ total: 105 }] })
+    const many = Array.from({ length: 60_000 }, (_, seq) => message(seq, 3 + seq, `n${seq}`, { inputTokens: 1, outputTokens: 0 }))
+    await copy(remoteDir, 'box', 'far', many)
+    const ledger = new UsageLedger(options)
+    expect(await ledger.recordsWithin(0)).toMatchObject({ updating: true, records: [{ total: 105 }] })
+    expect(await ledger.records()).toHaveLength(60_000)
+    expect((await ledger.recordsWithin(10_000)).updating).toBe(false)
   })
 })

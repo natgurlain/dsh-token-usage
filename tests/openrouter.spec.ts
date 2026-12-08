@@ -82,6 +82,11 @@ describe('OpenRouterPrices', () => {
     expect(calls).toBe(2)
     expect(Object.keys(restarted.pricesFor([{ provider: 'l', model: 'inkling-2-mini' }]).prices)).toEqual(['l/inkling-2-mini'])
     expect(restarted.fetchedAt).toBe(1_000_000)
+
+    // The Usage page does not wait for the network when a list is saved.
+    const slow = new OpenRouterPrices({ cacheFile, fetch: (() => new Promise(() => undefined)) as unknown as typeof fetch, now: () => now })
+    await slow.ready(true)
+    expect(slow.fetchedAt).toBe(1_000_000)
   })
 
   it('prices nothing when it never got a list', async () => {

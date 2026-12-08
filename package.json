@@ -1,7 +1,7 @@
 {
   "name": "@natgurlain/dsh-token-usage",
   "description": "Token usage for DeepSeek Harness: counts the tokens of every session, by day, model, workspace and session, from DSH's own session logs",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "author": "Nat Gurlain",
   "license": "MIT",
   "homepage": "https://github.com/natgurlain/dsh-token-usage#readme",
@@ -25,7 +25,7 @@
   "packageManager": "pnpm@11.7.0",
   "engines": {
     "node": ">=24.9.0",
-    "dsh": "^0.2.2-rc.1"
+    "dsh": "^0.2.2-rc.1 || >=0.2.3-alpha.4 <0.3.0-0"
   },
   "dsh": {
     "manifestVersion": 1,
@@ -71,17 +71,17 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-home-paths": "^0.2.2-rc.1",
-    "@deepseek-ai/dsh-tools": "^0.2.2-rc.1"
+    "@deepseek-ai/cordis": "~4.1.0 || ~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-home-paths": "^0.2.2-rc.1 || >=0.2.3-alpha.4 <0.3.0-0",
+    "@deepseek-ai/dsh-tools": "^0.2.2-rc.1 || >=0.2.3-alpha.4 <0.3.0-0"
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "~3.19.0"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.1.0",
-    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.2",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.2",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-home-paths": "0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.4",
     "@types/node": "^22.20.0",
     "tsdown": "0.22.2",
     "typescript": "^6.0.3",
