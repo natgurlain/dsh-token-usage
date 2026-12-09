@@ -79,6 +79,14 @@ window.__ModuleLoader__.load({
         unavailable: 'The token-usage plugin is not running on this host. Restart DSH after installing it.',
         overview: 'Today {0} · 7 days {1} · 30 days {2} · all time {3}',
         footnote: 'Replies, failed or retried calls, compaction and dsh-dreaming\'s dreams (when it is installed), as each provider reported them. Title generation is not logged by DSH. /usage shows the same numbers in a conversation.',
+        'limits.title': 'Spending limits',
+        'limits.daily': 'Today',
+        'limits.monthly': 'This month',
+        'limits.note': 'At the costs above, from the limits in the plugin\'s settings. Each threshold is reported once per day or month. Nothing is blocked.',
+        'alert.line': '{0}: {1} passed {2}% of the {3} limit ({4}).',
+        'notice.title': 'Spending alert',
+        'notice.titleSubagent': 'Spending alert from a subagent',
+        'notice.text': '{0}',
       },
       zh: {
         nav: '用量',
@@ -131,6 +139,14 @@ window.__ModuleLoader__.load({
         unavailable: '此主机上没有运行 token-usage 插件。安装后请重启 DSH。',
         overview: '今天 {0} · 7 天 {1} · 30 天 {2} · 全部 {3}',
         footnote: '包括回复、失败或重试的调用、压缩以及 dsh-dreaming 的“做梦”（如已安装），数值为各服务商报告的用量。DSH 不记录标题生成的用量。在对话中输入 /usage 可查看相同数据。',
+        'limits.title': '花费限额',
+        'limits.daily': '今天',
+        'limits.monthly': '本月',
+        'limits.note': '按上面的费用计算，限额在插件设置中配置。每个阈值每天或每月只提醒一次。不会阻止任何请求。',
+        'alert.line': '{0}：{1}，超过 {3} 限额的 {2}%（{4}）。',
+        'notice.title': '花费提醒',
+        'notice.titleSubagent': '子代理的花费提醒',
+        'notice.text': '{5}花费约 {1}，已达到 {3} 限额的 {2}%。',
       },
     }
 
@@ -290,6 +306,17 @@ window.__ModuleLoader__.load({
         '.dshTUEmpty{padding:24px 0;color:var(--dsw-alias-label-tertiary);text-align:center}',
         '.dshTUError{color:var(--dsw-alias-state-error-primary)}',
         '.dshTUBusy{opacity:.6;transition:opacity .15s}',
+        '.dshTULimits{display:flex;flex-direction:column;gap:8px}',
+        '.dshTULimit{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(60px,2fr) auto;align-items:center;gap:10px;font-size:12px;font-variant-numeric:tabular-nums}',
+        '.dshTULimitLabel{overflow-wrap:anywhere;color:var(--dsw-alias-label-secondary)}',
+        '.dshTULimitText{white-space:nowrap;text-align:right}',
+        '.dshTULimit[data-level=near] .dshTULimitFill{background:#d97706}',
+        '.dshTULimit[data-level=over] .dshTULimitFill{background:var(--dsw-alias-state-error-primary,#dc2626)}',
+        '.dshTUAlerts{margin:10px 0 0;padding:0 0 0 18px;color:var(--dsw-alias-label-primary);font-size:12px;line-height:18px}',
+        '.dshNoticeTU{display:grid;grid-template-columns:8px minmax(0,1fr);gap:8px;padding:2px 0;color:var(--dsw-alias-label-secondary);font-size:var(--dsh-content-font-size-secondary,13px);line-height:20px;overflow-wrap:anywhere}',
+        '.dshNoticeTU strong{color:var(--dsw-alias-label-primary);font-weight:600}',
+        '.dshNoticeTUDot{width:8px;height:8px;margin-top:6px;border-radius:50%;background:#d97706}',
+        '.dshNoticeTU[data-over=true] .dshNoticeTUDot{background:var(--dsw-alias-state-error-primary,#dc2626)}',
       ].join('\n')
       document.head.appendChild(style)
       return () => { style.remove() }
@@ -404,6 +431,21 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const limitLabel = (tr, item) => `${tr(`limits.${item.period}`)}${item.target === undefined ? '' : ` · ${item.target}`}`
+
+    function Limits({ limits, tr }) {
+      if (limits === undefined || limits.limits.length === 0) return null
+      return h('div', { className: 'dshTUCard' },
+        h('div', { className: 'dshTUCardHead' }, h('h3', { className: 'dshTUCardTitle' }, tr('limits.title'))),
+        h('div', { className: 'dshTULimits' }, limits.limits.map((item) => h('div', { key: item.id, className: 'dshTULimit', 'data-level': item.percent >= 100 ? 'over' : item.percent >= 80 ? 'near' : undefined },
+          h('span', { className: 'dshTULimitLabel', title: item.target ?? undefined }, breakable(limitLabel(tr, item))),
+          h('div', { className: 'dshTUShareTrack' }, h('div', { className: 'dshTUShareFill dshTULimitFill', style: { width: `${Math.min(100, Math.max(item.spent > 0 ? 1 : 0, item.percent))}%` } })),
+          h('span', { className: 'dshTULimitText' }, `${usd(item.spent)} / ${usd(item.amount)} · ${Math.floor(item.percent)}%`)))),
+        limits.alerts.length === 0 ? null : h('ul', { className: 'dshTUAlerts', role: 'status' }, limits.alerts.map((alert) => h('li', { key: alert.key },
+          fill(tr('alert.line'), limitLabel(tr, alert), usd(alert.spent), alert.threshold, usd(alert.amount), new Date(alert.time).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))))),
+        h('p', { className: 'dshTUNote', style: { marginTop: '8px' } }, tr('limits.note')))
+    }
+
     function UsageSection({ t }) {
       const tr = translator(t)
       const [period, setPeriod] = useState('month')
@@ -460,6 +502,7 @@ window.__ModuleLoader__.load({
         body = h('div', { className: busy ? 'dshTUBusy' : undefined, style: { display: 'flex', flexDirection: 'column', gap: '16px' } },
           error === null ? null : h('p', { className: 'dshTUNote dshTUError', role: 'status' }, fill(tr('failed'), error)),
           h('p', { className: 'dshTUNote' }, fill(tr('overview'), compact(o.today), compact(o.week), compact(o.month), compact(o.all))),
+          h(Limits, { limits: snapshot.limits, tr }),
           h('div', { className: 'dshTUTiles', 'data-count': snapshot.priced ? '5' : '4' },
             h(Tile, { label: tr('tile.total'), value: compact(totals.total), title: exact(totals.total), sub: fill(tr('tile.totalSub'), exact(totals.calls), exact(snapshot.sessions)) }),
             h(Tile, { label: tr('tile.input'), swatch: 'var(--tu-input)', value: compact(totals.input), title: exact(totals.input), sub: totals.cacheWrite > 0 ? fill(tr('tile.inputSub'), compact(totals.cacheWrite)) : fill(tr('tile.share'), percent(totals.input, totals.total)) }),
@@ -487,6 +530,40 @@ window.__ModuleLoader__.load({
         h('rect', { x: 10.8, y: 6.5, width: 2.2, height: 5.5, rx: 0.8, fill: 'currentColor' }))
     }
 
+    /** The spending notice in a chat, drawn from the host's `plugin:dsh-token-usage/alert` record (notices.ts). */
+    const NOTICE_KIND = 'token-usage-alert'
+    const ALERT_RECORD = 'plugin:dsh-token-usage/alert'
+    const noticeDefinition = {
+      kind: NOTICE_KIND,
+      target: 'chat',
+      match: {
+        [ALERT_RECORD]: (event) => typeof event.data?.amount === 'number' && typeof event.data.spent === 'number' ? { id: String(event.seq), role: 'start' } : null,
+      },
+      start: (_context, match) => ({ seq: match.event.seq, record: match.event.data }),
+      update: (context) => context.state,
+      buildViewNode: (context) => context.state === undefined ? null : {
+        key: context.key,
+        kind: NOTICE_KIND,
+        id: context.id,
+        target: 'chat',
+        anchorSeq: context.state.seq,
+        location: context.start?.location ?? context.matches[0]?.location ?? { kind: 'unresolved' },
+        visibility: 'visible',
+        groupTree: 'turn',
+        data: context.state.record,
+      },
+    }
+
+    function Notice({ node, t }) {
+      const tr = translator(t)
+      const record = node.data
+      const where = record.target === undefined ? '' : ` · ${record.target}`
+      const text = fill(tr('notice.text'), typeof record.text === 'string' ? record.text : '', usd(record.spent), record.threshold, usd(record.amount), '', `${tr(`limits.${record.period === 'monthly' ? 'monthly' : 'daily'}`)}${where} `)
+      return h('div', { className: 'dshNoticeTU', role: 'note', 'data-over': record.spent >= record.amount ? 'true' : undefined },
+        h('span', { className: 'dshNoticeTUDot', 'aria-hidden': true }),
+        h('div', null, h('strong', null, tr(record.subagent === true ? 'notice.titleSubagent' : 'notice.title')), ' ', text))
+    }
+
     function apply(ctx) {
       ctx.effect(() => installStyle(), 'token-usage: page styles')
       ctx.effect(() => ctx.locale.register(NS, dictionaries), 'token-usage: dictionaries')
@@ -502,6 +579,13 @@ window.__ModuleLoader__.load({
         name: 'settings.section.icon',
         id: SECTION_ID,
       }, UsageIcon))
+      // Spending notices in chats, where this DSH has the conversation view; the page works without it.
+      const mountNotices = (inner) => {
+        inner.slots.inject('conversation.chat.node', () => inner.slots.register({ name: 'conversation.chat.node', key: NOTICE_KIND, locale: NS }, Notice))
+        inner.uiConversation.events.register(noticeDefinition)
+      }
+      if (typeof ctx.inject === 'function') ctx.inject(['uiConversation'], (inner) => { try { mountNotices(inner) } catch { /* an older conversation view */ } })
+      else if (ctx.uiConversation?.events?.register !== undefined) mountNotices(ctx)
     }
 
     module.exports.apply = apply

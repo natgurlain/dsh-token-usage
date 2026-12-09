@@ -12,7 +12,7 @@ Counts every model call in every session straight from DSH's own logs: conversat
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 ![DSH](https://img.shields.io/badge/DSH-0.2.2--rc.1%20to%200.2.3--alpha.4-success)
 
-[Quick start](#quick-start) · [Usage page](#usage-page) · [Commands](#commands) · [What is counted](#what-is-counted) · [Costs](#costs) · [Configuration](#configuration)
+[Quick start](#quick-start) · [Usage page](#usage-page) · [Commands](#commands) · [What is counted](#what-is-counted) · [Costs](#costs) · [Spending alerts](#spending-alerts) · [Configuration](#configuration)
 
 </div>
 
@@ -50,6 +50,7 @@ Day         Total  Input  Cache rd  Output  Calls
 - **Fast after the first run.** An index remembers each log's results and re-reads only logs that changed.
 - **A page to look at.** Settings → Usage charts tokens per day, with totals and a breakdown by model, workspace and session.
 - **What your local models would cost.** Models you run yourself are priced at OpenRouter's list price for the same model.
+- **Spending alerts.** Set a daily or monthly limit, for everything, a project or a model. You get one notification per threshold, on the desktop, in the conversation and on the page.
 - **Read-only.** The plugin never writes to your sessions. Its one outbound request is a public, anonymous fetch of OpenRouter's price list, which you can turn off.
 
 ## Quick start
@@ -90,6 +91,7 @@ For the desktop app's own profile, run the same `plugin` command with the CLI bu
 - Totals for today, 7, 30 or 90 days, or all time: total tokens, uncached input, cache reads, output and the estimated cost.
 - A stacked bar per day (input, cache read, output). Hover a bar for its numbers. Short periods show the days before them, dimmed.
 - Models, Workspaces and Sessions tabs, each with its share of the period.
+- With [spending limits](#spending-alerts) set: each limit's spending today or this month, and the alerts of the day and month.
 
 The page refreshes every minute while it is open. It reads the same index as `/usage`, through a local route of the DSH host (`POST /api/token-usage.report`).
 
@@ -164,6 +166,39 @@ These costs are marked `≈` on the page and noted under reports. They are what 
 
 Calls with no price at all are left out of the cost and flagged with `*`.
 
+## Spending alerts
+
+Set limits in US dollars, and the plugin tells you when spending passes 80% and 100% of one. The costs are the ones the reports show: your configured prices first, then OpenRouter list prices.
+
+```yaml
+- insert:
+    - id: token-usage
+      name: '@natgurlain/dsh-token-usage'
+      config:
+        alerts:
+          daily: 1            # USD per day, everything together
+          monthly: 10         # USD per calendar month
+          ignore: [inkling-local]
+          projects:
+            ~/repos/big-project: { daily: 0.5 }
+            jupyter:/home/me/research: { monthly: 5 }
+          models:
+            nearai: { daily: 1 }
+```
+
+- **Periods.** A day and a month are your local ones (or `timeZone`). Each new day or month starts from zero.
+- **Once per threshold.** Each threshold of each limit is reported once per day or month. When one call jumps past several thresholds, you hear about the highest only. The plugin remembers what it reported in `~/.dsh/token-usage/alerts.json`, so a restart stays quiet.
+- **Where you see it.** A desktop notification (macOS Notification Center, or `notify-send` on Linux). A short notice in the conversation whose call passed the threshold; for a subagent, in its parent chat. A Spending limits card on the Usage page.
+- **What counts.** Every priced call: conversations, subagents, retries, compaction, dreams, and conversations on other machines through dsh-remote. Calls with no price, calls priced at zero and anything in `ignore` never count.
+- **Models you run yourself.** They are priced at OpenRouter's list price, so they would count. Put their provider in `ignore` (or price them at zero) to keep them out of your limits. They still show their estimated cost in the reports.
+- **Projects** are folders. Subfolders count. A folder on another machine is written `host:/folder`, as the reports show it.
+- **Models** are `provider/model`, a bare model name, or a whole provider.
+- **When it checks.** A few seconds after a reply is logged (at most every 30 seconds), and every `checkMinutes` for conversations on other machines and dreams.
+
+The notice in a conversation is a DSH plugin record. It is never sent to the model. It is not written into conversations that dsh-remote mirrors from another machine; those get the desktop notification only.
+
+Nothing is blocked. Costs are known only after a call returns, and many are estimates, so stopping requests at a limit would cut off work in the middle of a task. The notification is the alarm; you decide what to do.
+
 ## Configuration
 
 Set these in `cordis.patch.yml` or in the profile's plugin settings.
@@ -179,11 +214,20 @@ Set these in `cordis.patch.yml` or in the profile's plugin settings.
 | `sessionsDir` | `~/.dsh/sessions` | session logs to read |
 | `dreamsDir` | `~/.dsh/dreaming/dreams` | dsh-dreaming's dream records, counted when present |
 | `remoteDir` | `~/.dsh/remote` | dsh-remote's folder; conversations on other machines are counted when present |
+| `alerts.daily` | none | USD limit per local day |
+| `alerts.monthly` | none | USD limit per calendar month |
+| `alerts.thresholds` | `[80, 100]` | percentages of a limit to report |
+| `alerts.projects` | `{}` | folder (or `host:/folder`) to `{ daily, monthly }` |
+| `alerts.models` | `{}` | `provider/model`, model or provider to `{ daily, monthly }` |
+| `alerts.ignore` | `[]` | providers, `provider/model` or models that never count |
+| `alerts.desktop` | `true` | show a desktop notification |
+| `alerts.conversation` | `true` | add a notice to the conversation that passed the threshold |
+| `alerts.checkMinutes` | `5` | minutes between checks when no reply triggers one |
 
 ## Not yet
 
 - Claude Code and Codex transcripts next to DSH's.
-- Budgets and a warning when a day goes over one.
+- An opt-in way to stop requests at a limit.
 
 ## Development
 

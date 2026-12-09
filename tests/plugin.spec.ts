@@ -1,5 +1,6 @@
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { readFile } from 'node:fs/promises'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as plugin from '../src/index.ts'
 import { header, message, tempDir, writeLog } from './support.ts'
 
@@ -15,12 +16,14 @@ function fakeContext(extra: Record<string, unknown> = {}) {
     commands: { register: (definition: { name: string; handler: Handler }) => { command = definition; return () => { command = undefined } } },
     connection: { fetch: { register: (route: { path: string; fetch: (request: Request) => Promise<Response> }) => { routes.set(route.path, route.fetch); return () => routes.delete(route.path) } } },
   }
+  const listeners = new Map<string, (...args: unknown[]) => unknown>()
   const ctx = {
+    on: (name: string, listener: (...args: unknown[]) => unknown) => { listeners.set(name, listener) },
     get: (name: string) => services[name],
     effect: (fn: () => () => void) => { disposers.push(fn()) },
     tools: { register: (tool: { name: string; execute: never }) => { tools.set(tool.name, tool); return () => tools.delete(tool.name) } },
   }
-  return { ctx, tools, disposers, routes, command: () => command }
+  return { ctx, tools, disposers, routes, listeners, command: () => command }
 }
 
 describe('the plugin', () => {
@@ -96,5 +99,58 @@ describe('the plugin', () => {
     const text = (await fake.command()!.handler({ rawInput: 'today by model' })).text
     expect(text).toContain('Qwen4 35B · My server')
     for (const dispose of fake.disposers) dispose()
+  })
+
+  afterEach(() => { vi.useRealTimers() })
+
+  it('reports a crossed spending limit once: desktop, the conversation and the Usage page', async () => {
+    const home = await tempDir()
+    const sessions = join(home, 'sessions')
+    const now = Date.now()
+    await writeLog(sessions, 'ws-a', 'session-a', [[
+      header('session-a', '/a'),
+      message(0, now, 'a1', { inputTokens: 900_000, outputTokens: 0 }, { provider: 'nearai', model: 'flash' }),
+      message(1, now, 'a2', { inputTokens: 50_000_000, outputTokens: 0 }, { provider: 'inkling-local', model: 'qwen' }),
+    ]])
+    const config = (plugin.Config as unknown as (value: unknown) => plugin.ResolvedConfig)({
+      root: join(home, 'token-usage'), sessionsDir: sessions, remoteDir: join(home, 'remote'), dreamsDir: join(home, 'dreams'),
+      prices: { 'nearai/flash': { input: 1, output: 1 }, 'inkling-local/qwen': { input: 1, output: 1 } },
+      openRouter: { enabled: false },
+      alerts: { daily: 1, monthly: 20, ignore: ['inkling-local'] },
+    })
+    expect(config.alerts.thresholds).toEqual([80, 100])
+    const told: string[][] = []
+    const written: Array<[unknown, string, unknown]> = []
+    const notified = new Promise<void>((resolve) => {
+      vi.spyOn(plugin.internals, 'notifyDesktop').mockImplementation((title, text) => { told.push([title, text]); resolve() })
+    })
+    vi.spyOn(plugin.internals, 'appendRecord').mockImplementation(async () => (session, type, data) => { written.push([session, type, data]) })
+    const chat = { header: { cwd: '/a' } }
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    const fake = fakeContext({ sessions: { get: (id: string) => id === 'session-a' ? chat : undefined } })
+    plugin.apply(fake.ctx as never, config)
+
+    fake.listeners.get('session/event')?.({}, { type: 'assistant/message' })
+    await vi.advanceTimersByTimeAsync(31_000)
+    await notified
+    await vi.waitUntil(() => written.length > 0)
+    expect(told).toEqual([['DSH spending: 80% of the daily limit', 'Today\'s spending is about $0.900, 90% of the $1.00 daily limit.']])
+    expect(written).toHaveLength(1)
+    expect(written[0]?.[0]).toBe(chat)
+    expect(written[0]?.[1]).toBe('plugin:dsh-token-usage/alert')
+    vi.useRealTimers()
+
+    const saved = JSON.parse(await readFile(join(home, 'token-usage', 'alerts.json'), 'utf8')) as { fired: Record<string, number> }
+    expect(Object.keys(saved.fired)).toHaveLength(1)
+
+    const response = await fake.routes.get('/api/token-usage.report')!(new Request('http://h/api/token-usage.report', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"period":"today"}' }))
+    const snapshot = await response.json() as { limits: { limits: Array<{ id: string; spent: number }>; alerts: Array<{ text: string }> } }
+    expect(snapshot.limits.limits.map((limit) => [limit.id, Math.round(limit.spent * 100)])).toEqual([['total:daily', 90], ['total:monthly', 90]])
+    expect(snapshot.limits.alerts.map((alert) => alert.text)).toEqual([told[0]?.[1]])
+
+    const overview = await fake.command()!.handler({ rawInput: '' })
+    expect(overview.text).toContain('Spending limits: today $0.900 of $1.00 (90%) · this month $0.900 of $20.00 (4%)')
+    for (const dispose of fake.disposers) dispose()
+    vi.restoreAllMocks()
   })
 })

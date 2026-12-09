@@ -22,6 +22,9 @@ import type { UsageRecord } from './scan.ts'
 import { handleReportRequest, REPORT_API_PATH, type FetchRegistry, type LoadedUsage } from './snapshot.ts'
 import { modelNames, type LlmNames } from './names.ts'
 import { mergePrices, OpenRouterPrices } from './openrouter.ts'
+import { DEFAULT_THRESHOLDS, evaluate, hasLimits, limitsLine, limitsView, SpendAlerts, type AlertsConfig } from './alerts.ts'
+import { hostAppendRecord, noticeInConversation, notifyDesktop, type SessionsLike } from './notices.ts'
+import { remoteFolders } from './remote.ts'
 
 export { UsageLedger } from './ledger.ts'
 export { readSessionLog, recordsFromEvents, findSessionLogs, normalizeUsage, type UsageRecord, type UsageKind } from './scan.ts'
@@ -29,6 +32,8 @@ export { buildReport, renderReport, parsePeriod, dayOf, type Report, type Row, t
 export { answer, parseQuery, type Query } from './query.ts'
 export { buildSnapshot, REPORT_API_PATH, type UsageSnapshot } from './snapshot.ts'
 export { OpenRouterPrices, matchModel, parseModels, mergePrices } from './openrouter.ts'
+export { evaluate, newAlerts, describeAlert, limitsOf, limitsView, SpendAlerts, type Alert, type AlertsConfig, type LimitStatus, type LimitsView } from './alerts.ts'
+export { ALERT_RECORD, noticeInConversation, type AlertRecord } from './notices.ts'
 
 export const name = 'token-usage'
 export const inject = ['tools']
@@ -41,11 +46,18 @@ export interface Config {
   dreamsDir?: string
   remoteDir?: string
   openRouter?: { enabled?: boolean; refreshHours?: number; models?: Record<string, string> }
+  alerts?: AlertsConfig
 }
 
-export type ResolvedConfig = Required<Pick<Config, 'prices'>> & Omit<Config, 'prices' | 'openRouter'> & {
+export type ResolvedConfig = Required<Pick<Config, 'prices'>> & Omit<Config, 'prices' | 'openRouter' | 'alerts'> & {
   openRouter: Required<NonNullable<Config['openRouter']>>
+  alerts: AlertsConfig
 }
+
+const Limit = z.object({
+  daily: z.number().min(0).description('USD per local day; 0 or empty for none.'),
+  monthly: z.number().min(0).description('USD per calendar month; 0 or empty for none.'),
+})
 
 const Price = z.object({
   input: z.number().min(0).required().description('USD per million uncached input tokens.'),
@@ -66,6 +78,17 @@ export const Config: z<Config, ResolvedConfig> = z.object({
     refreshHours: z.number().min(1).default(24).description('Hours before the OpenRouter price list is fetched again.'),
     models: z.dict(z.string()).default({}).description('Manual matches: "provider/model" (or model) → OpenRouter model id, like qwen/qwen4-35b-a3b.'),
   }).default({ enabled: true, refreshHours: 24, models: {} }),
+  alerts: z.object({
+    daily: z.number().min(0).description('Spending limit per local day, in USD at the prices the reports use (OpenRouter-equivalent where none is configured). Empty for none.'),
+    monthly: z.number().min(0).description('Spending limit per calendar month, in USD. Empty for none.'),
+    thresholds: z.array(z.number().min(1).max(1000)).default([...DEFAULT_THRESHOLDS]).description('Percentages of a limit to report, once each per day or month.'),
+    projects: z.dict(Limit).default({}).description('Limits by folder (or host:/folder for dsh-remote); subfolders count.'),
+    models: z.dict(Limit).default({}).description('Limits by "provider/model", model or provider.'),
+    ignore: z.array(z.string()).default([]).description('Providers, "provider/model" or models that never count toward a limit, like a model you run yourself.'),
+    desktop: z.boolean().default(true).description('Show a desktop notification.'),
+    conversation: z.boolean().default(true).description('Add a notice to the conversation that crossed the threshold (never sent to the model).'),
+    checkMinutes: z.number().min(1).default(5).description('Minutes between checks when no reply triggers one (host conversations, dreams).'),
+  }).default({ thresholds: [...DEFAULT_THRESHOLDS], projects: {}, models: {}, ignore: [], desktop: true, conversation: true, checkMinutes: 5 }),
 }) as unknown as z<Config, ResolvedConfig>
 
 type Result = { kind: 'success' | 'error'; text: string }
@@ -97,6 +120,21 @@ function cwdOf(agent: AgentLike | undefined, records: readonly UsageRecord[]): s
 
 /** How long the Usage page waits for changed logs before it shows what is known. */
 const PAGE_WAIT_MS = 400
+
+/** Spending checks: after a reply is logged, at most every 30 s; the first one a little after start. */
+const REPLY_DELAY_MS = 5_000
+const MIN_CHECK_GAP_MS = 30_000
+const STARTUP_CHECK_MS = 20_000
+/** Session events that mean a billed call was just logged. */
+const BILLED_EVENTS = new Set(['assistant/message', 'assistant/attempt', 'compaction/summary'])
+
+/** Replaceable in tests. */
+export const internals = { notifyDesktop, appendRecord: hostAppendRecord() }
+
+interface EventsLike {
+  on?: (name: string, listener: (...args: unknown[]) => unknown, options?: { global?: boolean }) => unknown
+  logger?: { info?: (text: string) => void; warn?: (text: string) => void }
+}
 
 export function apply(ctx: Context, config: ResolvedConfig): void {
   const ledger = new UsageLedger({
@@ -140,8 +178,75 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
       ...(config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
       ...(cwd === undefined ? {} : { cwd }),
     }
-    return answer(records, query, context)
+    const text = answer(records, query, context)
+    if (query.period !== undefined || query.by !== undefined || !hasLimits(config.alerts)) return text
+    const line = limitsLine(evaluate(records, prices, config.alerts, config.timeZone === undefined ? {} : { timeZone: config.timeZone }), names)
+    return line === undefined ? text : `${text}\n${line}`
   }
+
+  const remoteDir = config.remoteDir ?? dshHomePath('remote')
+  const events = ctx as unknown as EventsLike
+  const alerts = hasLimits(config.alerts) ? new SpendAlerts({
+    config: config.alerts,
+    stateFile: join(root, 'alerts.json'),
+    ...(config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
+    load: async () => {
+      const { records, prices, names } = await load()
+      return { records, prices, ...(names === undefined ? {} : { names }) }
+    },
+    notify: async (alert, words) => {
+      events.logger?.info?.(`token-usage: ${words.title}. ${words.text}`)
+      if (config.alerts.desktop !== false) internals.notifyDesktop(words.title, words.text)
+      if (config.alerts.conversation === false) return
+      await noticeInConversation(alert, words.text, {
+        sessions: ctx.get('sessions' as never) as SessionsLike | undefined,
+        append: internals.appendRecord,
+        remoteDir,
+        remoteFolders: () => remoteFolders(remoteDir),
+      }).catch((error: unknown) => { events.logger?.warn?.(`token-usage: could not add the spending notice to the conversation: ${error instanceof Error ? error.message : String(error)}`) })
+    },
+  }) : undefined
+
+  if (alerts !== undefined) {
+    let timer: NodeJS.Timeout | undefined
+    let last = 0
+    let live = true
+    const checkSoon = (delayMs: number): void => {
+      if (!live || timer !== undefined) return
+      timer = setTimeout(() => {
+        timer = undefined
+        last = Date.now()
+        void alerts.check().catch((error: unknown) => { events.logger?.warn?.(`token-usage: spending check failed: ${error instanceof Error ? error.message : String(error)}`) })
+      }, Math.max(delayMs, last + MIN_CHECK_GAP_MS - Date.now()))
+      timer.unref?.()
+    }
+    ctx.effect(() => {
+      checkSoon(STARTUP_CHECK_MS)
+      const every = setInterval(() => { checkSoon(0) }, (config.alerts.checkMinutes ?? 5) * 60_000)
+      every.unref?.()
+      return () => {
+        live = false
+        clearInterval(every)
+        if (timer !== undefined) clearTimeout(timer)
+        timer = undefined
+      }
+    }, 'token-usage: spending alerts')
+    if (typeof events.on === 'function') {
+      try {
+        events.on('session/event', (_session, event) => {
+          if (BILLED_EVENTS.has(String((event as { type?: unknown } | undefined)?.type))) checkSoon(REPLY_DELAY_MS)
+          return undefined
+        }, { global: true })
+      } catch {
+        // A DSH without session events: the periodic check still runs.
+      }
+    }
+  }
+  const limitsFor = alerts === undefined ? undefined : async (usage: LoadedUsage) => limitsView(
+    evaluate(usage.records, usage.prices, config.alerts, config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
+    await alerts.recent(),
+    usage.names,
+  )
 
   // The Usage page (lib/client.js) reads its data here, on dsh's authenticated `/api`
   // channel. Hosts without a web connection (headless, TUI) simply never mount it.
@@ -152,7 +257,10 @@ export function apply(ctx: Context, config: ResolvedConfig): void {
       path: REPORT_API_PATH,
       methods: ['POST'],
       requestBody: 'buffered',
-      fetch: (request) => handleReportRequest(request, () => load(PAGE_WAIT_MS), config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
+      fetch: (request) => handleReportRequest(request, () => load(PAGE_WAIT_MS), {
+        ...(config.timeZone === undefined ? {} : { timeZone: config.timeZone }),
+        ...(limitsFor === undefined ? {} : { limits: limitsFor }),
+      }),
     })
     return () => { dispose() }
   }

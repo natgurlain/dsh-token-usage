@@ -8,6 +8,13 @@
 # Optional prices (USD per million tokens) turn token counts into costs:
 #   prices:
 #     deepseek/deepseek-chat: { input: 0.27, output: 1.1, cacheRead: 0.07 }
+#
+# Optional spending alerts (USD at those prices, or OpenRouter's), reported
+# once per threshold per day or month:
+#   alerts:
+#     daily: 1
+#     monthly: 10
+#     ignore: [my-local-provider]
 
 - insert:
     - id: token-usage

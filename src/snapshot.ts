@@ -11,6 +11,7 @@
 
 import { buildReport, dayOf, emptyTotals, parsePeriod, shiftDay, type Period, type Prices, type Row, type Totals } from './report.ts'
 import type { ModelNames } from './names.ts'
+import type { LimitsView } from './alerts.ts'
 import type { UsageRecord } from './scan.ts'
 
 export const REPORT_API_PATH = '/api/token-usage.report'
@@ -41,6 +42,8 @@ export interface UsageSnapshot {
   priceSources: Record<string, string>
   /** When the OpenRouter list was fetched, when it was used. */
   pricesAsOf?: number
+  /** Spending limits and this period's alerts, when limits are set. */
+  limits?: LimitsView
 }
 
 /** What a report is built from. */
@@ -137,7 +140,11 @@ function json(body: unknown, status = 200): Response {
  * already authenticated the caller as the host's owner; a JSON content type
  * also keeps a cross-site page from sending it without a preflight.
  */
-export async function handleReportRequest(request: Request, load: () => Promise<LoadedUsage>, options: Omit<SnapshotOptions, 'now' | 'prices'>): Promise<Response> {
+export async function handleReportRequest(
+  request: Request,
+  load: () => Promise<LoadedUsage>,
+  options: Omit<SnapshotOptions, 'now' | 'prices'> & { limits?: (usage: LoadedUsage) => Promise<LimitsView | undefined> },
+): Promise<Response> {
   if (!/^application\/json\b/iu.test(request.headers.get('content-type') ?? '')) return json({ ok: false, error: 'bad-request' }, 415)
   let body: { period?: unknown } | null
   try {
@@ -148,12 +155,15 @@ export async function handleReportRequest(request: Request, load: () => Promise<
   const word = typeof body?.period === 'string' && body.period.length <= 40 ? body.period : 'month'
   try {
     const usage = await load()
-    const snapshot = buildSnapshot(usage.records, word, { ...options, prices: usage.prices, ...(usage.names === undefined ? {} : { names: usage.names }) })
+    const { limits, ...snapshotOptions } = options
+    const snapshot = buildSnapshot(usage.records, word, { ...snapshotOptions, prices: usage.prices, ...(usage.names === undefined ? {} : { names: usage.names }) })
     if (snapshot === undefined) return json({ ok: false, error: 'bad-period' }, 400)
     if (usage.updating === true) snapshot.updating = true
     const used = new Set(snapshot.models.map((row) => row.key))
     snapshot.priceSources = Object.fromEntries(Object.entries(usage.priceSources ?? {}).filter(([key]) => used.has(key)))
     if (usage.pricesAsOf !== undefined && Object.keys(snapshot.priceSources).length > 0) snapshot.pricesAsOf = usage.pricesAsOf
+    const view = await limits?.(usage).catch(() => undefined)
+    if (view !== undefined) snapshot.limits = view
     return json(snapshot)
   } catch (error) {
     return json({ ok: false, error: 'failed', message: error instanceof Error ? error.message : String(error) }, 500)
